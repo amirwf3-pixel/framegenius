@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python ${{ matrix.python-version }} (pytest + mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install package and dev tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Strict type check
+        run: python -m mypy
+
+      - name: CLI smoke test
+        run: |
+          framegenius examples
+          framegenius validate examples/portal-frame.json
+          framegenius analyze examples/portal-frame.json --format md > /tmp/report.md
+          head -n 14 /tmp/report.md
+          framegenius analyze examples/warren-truss.json --format json > /tmp/result.json
+          python -c "import json; d=json.load(open('/tmp/result.json')); assert d['equilibrium']['ok']; print('equilibrium ok, max |N| =', round(d['max_axial'], 3))"
+
+  web:
+    name: Web workbench (typecheck + tests + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Solver and benchmark tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build

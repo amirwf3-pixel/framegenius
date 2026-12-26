@@ -1,0 +1,842 @@
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { clamp, fmt, fmtInt } from '../lib/format';
+import { deformedCurve } from '../solver/deformed';
+import type { AnalysisResult, FModel, FSupport } from '../solver/types';
+import {
+  bbox,
+  patchNode,
+  snap,
+  withElement,
+  withNode,
+  type MemberDefaults,
+  type Selection,
+} from '../model/modelUtils';
+import { IconCursor, IconFit, IconMember, IconMinus, IconNodeAdd, IconPlus } from './Icons';
+
+export type Tool = 'select' | 'node' | 'element';
+
+export interface DiagramState {
+  moment: boolean;
+  shear: boolean;
+  axial: boolean;
+  deformed: boolean;
+}
+
+type DiagramKind = 'moment' | 'shear' | 'axial';
+
+interface CanvasViewProps {
+  model: FModel;
+  result: AnalysisResult | null;
+  error: string | null;
+  selection: Selection;
+  onSelect: (selection: Selection) => void;
+  tool: Tool;
+  onToolChange: (tool: Tool) => void;
+  diagram: DiagramState;
+  defaults: MemberDefaults;
+  onModelChange: (next: FModel, record: boolean) => void;
+  fitKey: number;
+  svgRef: RefObject<SVGSVGElement | null>;
+}
+
+interface View {
+  cx: number;
+  cy: number;
+  zoom: number;
+}
+
+interface P {
+  x: number;
+  y: number;
+}
+
+type Drag =
+  | { type: 'pan'; sx: number; sy: number; view: View }
+  | { type: 'node'; id: number; moved: boolean }
+  | null;
+
+const DIAGRAM_COLORS: Record<DiagramKind, string> = {
+  moment: 'var(--moment)',
+  shear: 'var(--shear)',
+  axial: 'var(--axial)',
+};
+
+function niceStep(raw: number): number {
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  for (const k of [1, 2, 5, 10]) {
+    if (k * pow >= raw) return k * pow;
+  }
+  return 10 * pow;
+}
+
+function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 === 0) return Math.hypot(px - ax, py - ay);
+  let t = ((px - ax) * dx + (py - ay) * dy) / len2;
+  t = clamp(t, 0, 1);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function Arrow({
+  x1,
+  y1,
+  x2,
+  y2,
+  color = 'var(--load)',
+  width = 1.7,
+  head = 8,
+}: {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color?: string;
+  width?: number;
+  head?: number;
+}) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const px = -uy;
+  const py = ux;
+  const bx = x2 - ux * head;
+  const by = y2 - uy * head;
+  const w = head * 0.4;
+  return (
+    <g>
+      <line x1={x1} y1={y1} x2={x2 - ux * head * 0.6} y2={y2 - uy * head * 0.6} stroke={color} strokeWidth={width} strokeLinecap="round" />
+      <polygon
+        points={`${x2},${y2} ${bx + px * w},${by + py * w} ${bx - px * w},${by - py * w}`}
+        fill={color}
+      />
+    </g>
+  );
+}
+
+function MomentArrow({ x, y, value }: { x: number; y: number; value: number }) {
+  const r = 16;
+  const sweep = Math.PI * 1.45;
+  const a0 = Math.PI / 3;
+  const dir = value > 0 ? 1 : -1; // positive (ccw) => decreasing screen angle
+  const a1 = a0 - dir * sweep;
+  const p0 = { x: x + r * Math.cos(a0), y: y + r * Math.sin(a0) };
+  const p1 = { x: x + r * Math.cos(a1), y: y + r * Math.sin(a1) };
+  const arcSweep = dir > 0 ? 0 : 1;
+  // tangent at the arrow tip
+  const tx = dir > 0 ? Math.sin(a1) : -Math.sin(a1);
+  const ty = dir > 0 ? -Math.cos(a1) : Math.cos(a1);
+  const size = 7;
+  const bx = p1.x - tx * size;
+  const by = p1.y - ty * size;
+  const nx = -ty;
+  const ny = tx;
+  return (
+    <g stroke="var(--load)" fill="none">
+      <path
+        d={`M ${p0.x} ${p0.y} A ${r} ${r} 0 ${sweep > Math.PI ? 1 : 0} ${arcSweep} ${p1.x} ${p1.y}`}
+        strokeWidth={1.7}
+        strokeLinecap="round"
+      />
+      <polygon
+        points={`${p1.x},${p1.y} ${bx + nx * size * 0.42},${by + ny * size * 0.42} ${bx - nx * size * 0.42},${by - ny * size * 0.42}`}
+        fill="var(--load)"
+        stroke="none"
+      />
+    </g>
+  );
+}
+
+function SupportGlyph({ x, y, sup }: { x: number; y: number; sup: FSupport }) {
+  const hatches = (count: number, x0: number, y0: number, len: number, vertical = false) => {
+    const step = len / (count - 1);
+    return Array.from({ length: count }, (_, idx) => {
+      const pos = -len / 2 + idx * step;
+      return vertical ? (
+        <line key={idx} x1={x0} y1={y0 + pos} x2={x0 - 6} y2={y0 + pos + 5} />
+      ) : (
+        <line key={idx} x1={x0 + pos} y1={y0} x2={x0 + pos - 5} y2={y0 + 6} />
+      );
+    });
+  };
+
+  if (sup.ux && sup.uy && sup.rz) {
+    return (
+      <g className="support">
+        <line x1={x - 12} y1={y + 6} x2={x + 12} y2={y + 6} strokeWidth={2} />
+        {hatches(6, x, y + 6, 24)}
+      </g>
+    );
+  }
+  if (sup.ux && sup.uy) {
+    return (
+      <g className="support">
+        <path d={`M ${x} ${y + 5} L ${x - 9} ${y + 18} L ${x + 9} ${y + 18} Z`} fill="var(--panel)" />
+        <line x1={x - 14} y1={y + 18} x2={x + 14} y2={y + 18} strokeWidth={1.6} />
+        {hatches(6, x, y + 18, 28)}
+      </g>
+    );
+  }
+  if (!sup.ux && sup.uy) {
+    return (
+      <g className="support">
+        <path d={`M ${x} ${y + 5} L ${x - 9} ${y + 16} L ${x + 9} ${y + 16} Z`} fill="var(--panel)" />
+        <circle cx={x - 5} cy={y + 20.5} r={3.2} fill="var(--panel)" />
+        <circle cx={x + 5} cy={y + 20.5} r={3.2} fill="var(--panel)" />
+        <line x1={x - 14} y1={y + 25} x2={x + 14} y2={y + 25} strokeWidth={1.6} />
+        {hatches(6, x, y + 25, 28)}
+      </g>
+    );
+  }
+  if (sup.ux && !sup.uy) {
+    return (
+      <g className="support">
+        <path d={`M ${x - 5} ${y} L ${x - 18} ${y - 9} L ${x - 18} ${y + 9} Z`} fill="var(--panel)" />
+        <circle cx={x - 22.5} cy={y - 5} r={3.2} fill="var(--panel)" />
+        <circle cx={x - 22.5} cy={y + 5} r={3.2} fill="var(--panel)" />
+        <line x1={x - 27} y1={y - 14} x2={x - 27} y2={y + 14} strokeWidth={1.6} />
+        {hatches(6, x - 27, y, 28, true)}
+      </g>
+    );
+  }
+  return (
+    <g className="support">
+      <circle cx={x} cy={y} r={10} strokeDasharray="3 3" />
+    </g>
+  );
+}
+
+export function CanvasView({
+  model,
+  result,
+  error,
+  selection,
+  onSelect,
+  tool,
+  onToolChange,
+  diagram,
+  defaults,
+  onModelChange,
+  fitKey,
+  svgRef,
+}: CanvasViewProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const [view, setView] = useState<View>({ cx: 3, cy: 2, zoom: 70 });
+  const [cursor, setCursor] = useState<P | null>(null);
+  const [draft, setDraft] = useState<{ from: number; cursor: P; target: number | null } | null>(null);
+  const dragRef = useRef<Drag>(null);
+  const didInitialFit = useRef(false);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0].contentRect;
+      setSize({ w: Math.max(1, Math.round(rect.width)), h: Math.max(1, Math.round(rect.height)) });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const fit = useCallback(() => {
+    const box = bbox(model);
+    if (!box || size.w < 50 || size.h < 50) return;
+    const padX = 92;
+    const padY = 104;
+    const zoom = clamp(Math.min((size.w - 2 * padX) / box.width, (size.h - 2 * padY) / box.height), 10, 160);
+    setView({ cx: box.cx, cy: box.cy, zoom });
+  }, [model, size.w, size.h]);
+
+  useEffect(() => {
+    fit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey]);
+
+  useEffect(() => {
+    if (!didInitialFit.current && size.w > 50 && size.h > 50) {
+      didInitialFit.current = true;
+      fit();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.w, size.h]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const sx = event.clientX - rect.left;
+      const sy = event.clientY - rect.top;
+      const factor = Math.exp(-event.deltaY * 0.0014);
+      setView((current) => {
+        const zoom = clamp(current.zoom * factor, 4, 420);
+        const wx = current.cx + (sx - size.w / 2) / current.zoom;
+        const wy = current.cy - (sy - size.h / 2) / current.zoom;
+        return {
+          zoom,
+          cx: wx - (sx - size.w / 2) / zoom,
+          cy: wy + (sy - size.h / 2) / zoom,
+        };
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [size.w, size.h]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDraft(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const toS = (x: number, y: number): P => ({
+    x: size.w / 2 + (x - view.cx) * view.zoom,
+    y: size.h / 2 - (y - view.cy) * view.zoom,
+  });
+  const toW = (sx: number, sy: number): [number, number] => [
+    view.cx + (sx - size.w / 2) / view.zoom,
+    view.cy - (sy - size.h / 2) / view.zoom,
+  ];
+
+  const hitNode = (sx: number, sy: number): number | null => {
+    let best: number | null = null;
+    let bestDist = clamp(view.zoom * 0.16, 12, 28);
+    for (const n of model.nodes) {
+      const p = toS(n.x, n.y);
+      const d = Math.hypot(p.x - sx, p.y - sy);
+      if (d < bestDist) {
+        bestDist = d;
+        best = n.id;
+      }
+    }
+    return best;
+  };
+
+  const hitElement = (sx: number, sy: number): number | null => {
+    let best: number | null = null;
+    let bestDist = clamp(view.zoom * 0.07, 8, 14);
+    for (const el of model.elements) {
+      const a = model.nodes.find((n) => n.id === el.i);
+      const b = model.nodes.find((n) => n.id === el.j);
+      if (!a || !b) continue;
+      const pa = toS(a.x, a.y);
+      const pb = toS(b.x, b.y);
+      const d = distToSegment(sx, sy, pa.x, pa.y, pb.x, pb.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = el.id;
+      }
+    }
+    return best;
+  };
+
+  const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement>): P => {
+    const rect = svgRef.current?.getBoundingClientRect();
+    return {
+      x: event.clientX - (rect?.left ?? 0),
+      y: event.clientY - (rect?.top ?? 0),
+    };
+  };
+
+  const onPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!svgRef.current) return;
+    if (event.button !== 0 && event.button !== 1) return;
+    const pt = pointFromEvent(event);
+    const [wx, wy] = toW(pt.x, pt.y);
+    const capture = () => svgRef.current?.setPointerCapture(event.pointerId);
+
+    if (event.button === 1 || (tool === 'select' && event.altKey)) {
+      dragRef.current = { type: 'pan', sx: pt.x, sy: pt.y, view };
+      capture();
+      return;
+    }
+
+    if (tool === 'node') {
+      const hit = hitNode(pt.x, pt.y);
+      if (hit === null) {
+        const created = withNode(model, snap(wx), snap(wy));
+        onModelChange(created.model, true);
+        onSelect({ kind: 'node', id: created.id });
+      }
+      return;
+    }
+
+    if (tool === 'element') {
+      const hit = hitNode(pt.x, pt.y);
+      if (draft) {
+        if (hit !== null && hit !== draft.from) {
+          const created = withElement(model, draft.from, hit, defaults);
+          if (created) {
+            onModelChange(created.model, true);
+            onSelect({ kind: 'element', id: created.id });
+          }
+        }
+        setDraft(null);
+        return;
+      }
+      if (hit !== null) {
+        setDraft({ from: hit, cursor: { x: wx, y: wy }, target: null });
+        onSelect({ kind: 'node', id: hit });
+      }
+      return;
+    }
+
+    // select tool
+    const nodeId = hitNode(pt.x, pt.y);
+    if (nodeId !== null) {
+      onSelect({ kind: 'node', id: nodeId });
+      dragRef.current = { type: 'node', id: nodeId, moved: false };
+      capture();
+      return;
+    }
+    const elId = hitElement(pt.x, pt.y);
+    if (elId !== null) {
+      onSelect({ kind: 'element', id: elId });
+      return;
+    }
+    onSelect(null);
+    dragRef.current = { type: 'pan', sx: pt.x, sy: pt.y, view };
+    capture();
+  };
+
+  const onPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const pt = pointFromEvent(event);
+    const [wx, wy] = toW(pt.x, pt.y);
+    setCursor({ x: wx, y: wy });
+
+    if (draft) {
+      setDraft({ ...draft, cursor: { x: wx, y: wy }, target: hitNode(pt.x, pt.y) });
+    }
+
+    const drag = dragRef.current;
+    if (!drag) return;
+    if (drag.type === 'pan') {
+      const dx = (pt.x - drag.sx) / drag.view.zoom;
+      const dy = (pt.y - drag.sy) / drag.view.zoom;
+      setView({ zoom: drag.view.zoom, cx: drag.view.cx - dx, cy: drag.view.cy + dy });
+    } else if (drag.type === 'node') {
+      const nx = snap(wx);
+      const ny = snap(wy);
+      const current = model.nodes.find((n) => n.id === drag.id);
+      if (current && (Math.abs(current.x - nx) > 1e-9 || Math.abs(current.y - ny) > 1e-9)) {
+        onModelChange(patchNode(model, drag.id, { x: nx, y: ny }), !drag.moved);
+        drag.moved = true;
+      }
+    }
+  };
+
+  const onPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    dragRef.current = null;
+    if (svgRef.current?.hasPointerCapture(event.pointerId)) {
+      svgRef.current.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const zoomBy = (factor: number) => {
+    setView((current) => ({ ...current, zoom: clamp(current.zoom * factor, 4, 420) }));
+  };
+
+  // ───────────────────────────── drawing ─────────────────────────────
+  const elementsById = new Map(model.elements.map((e) => [e.id, e]));
+  const nodesById = new Map(model.nodes.map((n) => [n.id, n]));
+  const supportsByNode = new Map(model.supports.map((s) => [s.node, s]));
+
+  const grid = (() => {
+    const [xMin, yMax] = toW(0, 0);
+    const [xMax, yMin] = toW(size.w, size.h);
+    const step = niceStep(28 / view.zoom);
+    const minorLines: React.ReactNode[] = [];
+    const majorLines: React.ReactNode[] = [];
+    const startX = Math.floor(xMin / step) * step;
+    const startY = Math.floor(yMin / step) * step;
+    const countX = Math.min(400, Math.ceil((xMax - xMin) / step) + 1);
+    const countY = Math.min(400, Math.ceil((yMax - yMin) / step) + 1);
+    for (let i = 0; i < countX; i += 1) {
+      const p = toS(startX + i * step, 0);
+      if (i % 5 === 0) {
+        majorLines.push(<line key={`mx${i}`} x1={p.x} y1={0} x2={p.x} y2={size.h} className="grid-major" />);
+      } else {
+        minorLines.push(<line key={`x${i}`} x1={p.x} y1={0} x2={p.x} y2={size.h} className="grid-minor" />);
+      }
+    }
+    for (let i = 0; i < countY; i += 1) {
+      const p = toS(0, startY + i * step);
+      if (i % 5 === 0) {
+        majorLines.push(<line key={`my${i}`} x1={0} y1={p.y} x2={size.w} y2={p.y} className="grid-major" />);
+      } else {
+        minorLines.push(<line key={`y${i}`} x1={0} y1={p.y} x2={size.w} y2={p.y} className="grid-minor" />);
+      }
+    }
+    const origin = toS(0, 0);
+    const axisX = toS(1, 0);
+    const axisY = toS(0, 1);
+    return (
+      <g>
+        {minorLines}
+        {majorLines}
+        {axisX.x >= 0 && axisX.x <= size.w ? (
+          <line x1={axisX.x} y1={0} x2={axisX.x} y2={size.h} className="grid-axis" />
+        ) : null}
+        {axisY.y >= 0 && axisY.y <= size.h ? (
+          <line x1={0} y1={axisY.y} x2={size.w} y2={axisY.y} className="grid-axis" />
+        ) : null}
+        <text x={origin.x + 5} y={axisY.y - 5} className="canvas-muted">
+          ۰
+        </text>
+      </g>
+    );
+  })();
+
+  // diagrams
+  const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
+  if (result) {
+    if (diagram.moment && result.maxMoment > 1e-9) activeDiagrams.push({ kind: 'moment', max: result.maxMoment });
+    if (diagram.shear && result.maxShear > 1e-9) activeDiagrams.push({ kind: 'shear', max: result.maxShear });
+    if (diagram.axial && result.maxAxial > 1e-9) activeDiagrams.push({ kind: 'axial', max: result.maxAxial });
+  }
+  const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
+  const diagramGap = 26;
+
+  const diagramNodes = result
+    ? activeDiagrams.map((d, di) => {
+        const base = di * (ampMax + diagramGap);
+        const paths: React.ReactNode[] = [];
+        for (const member of result.members) {
+          if (member.kind === 'truss' && d.kind !== 'axial') continue;
+          const el = elementsById.get(member.element);
+          if (!el) continue;
+          const a = nodesById.get(el.i);
+          const b = nodesById.get(el.j);
+          if (!a || !b) continue;
+          const pa = toS(a.x, a.y);
+          const pb = toS(b.x, b.y);
+          const perp = { x: -Math.sin(member.angle), y: -Math.cos(member.angle) };
+          const valueOf = (s: { axial: number; shear: number; moment: number }) =>
+            d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
+          let peak = 0;
+          let peakStation = member.stations[0];
+          for (const s of member.stations) {
+            if (Math.abs(valueOf(s)) > Math.abs(peak)) {
+              peak = valueOf(s);
+              peakStation = s;
+            }
+          }
+          if (Math.abs(peak) < 1e-12) continue;
+          const pts = member.stations.map((s) => {
+            const t = s.x / member.length;
+            const ord = base + (valueOf(s) / d.max) * ampMax;
+            return {
+              x: pa.x + (pb.x - pa.x) * t + perp.x * ord,
+              y: pa.y + (pb.y - pa.y) * t + perp.y * ord,
+            };
+          });
+          const baseA = { x: pa.x + perp.x * base, y: pa.y + perp.y * base };
+          const baseB = { x: pb.x + perp.x * base, y: pb.y + perp.y * base };
+          const poly = [
+            `M ${baseA.x} ${baseA.y}`,
+            ...pts.map((p) => `L ${p.x} ${p.y}`),
+            `L ${baseB.x} ${baseB.y}`,
+            'Z',
+          ].join(' ');
+          const curve = [`M ${baseA.x} ${baseA.y}`, ...pts.map((p) => `L ${p.x} ${p.y}`), `L ${baseB.x} ${baseB.y}`].join(' ');
+          const color = DIAGRAM_COLORS[d.kind];
+          paths.push(
+            <g key={`${d.kind}-${member.element}`}>
+              {base > 0 ? <line x1={baseA.x} y1={baseA.y} x2={baseB.x} y2={baseB.y} stroke={color} strokeWidth={1} opacity={0.45} /> : null}
+              <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
+              <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
+              {(() => {
+                const t = peakStation.x / member.length;
+                const ord = base + (peak / d.max) * ampMax;
+                const lx = pa.x + (pb.x - pa.x) * t + perp.x * (ord + 9);
+                const ly = pa.y + (pb.y - pa.y) * t + perp.y * (ord + 9);
+                return (
+                  <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
+                    {fmt(peak, 1)}
+                  </text>
+                );
+              })()}
+            </g>,
+          );
+        }
+        return <g key={d.kind}>{paths}</g>;
+      })
+    : null;
+
+  // deformed shape
+  const maxDisp = result?.maxDisplacement ?? 0;
+  const deformScale = maxDisp > 1e-12 ? 34 / view.zoom / maxDisp : 1;
+  const deformedNodes =
+    result && diagram.deformed && maxDisp > 1e-12
+      ? result.members.map((member) => {
+          const curve = deformedCurve(model, member, deformScale, 26);
+          if (curve.length < 2) return null;
+          const points = curve.map((p) => {
+            const s = toS(p.x, p.y);
+            return `${s.x.toFixed(2)},${s.y.toFixed(2)}`;
+          });
+          return (
+            <polyline
+              key={`def-${member.element}`}
+              points={points.join(' ')}
+              className="deformed-line"
+            />
+          );
+        })
+      : null;
+
+  const supportNodes = model.nodes
+    .map((n) => ({ node: n, support: supportsByNode.get(n.id) }))
+    .filter((item): item is { node: typeof item.node; support: FSupport } => Boolean(item.support))
+    .map(({ node, support }) => {
+      const p = toS(node.x, node.y);
+      return <SupportGlyph key={`sup-${node.id}`} x={p.x} y={p.y} sup={support} />;
+    });
+
+  const distributedLoadNodes = model.distributed_loads.map((dl) => {
+    const el = elementsById.get(dl.element);
+    if (!el) return null;
+    const a = nodesById.get(el.i);
+    const b = nodesById.get(el.j);
+    if (!a || !b) return null;
+    const w = Math.hypot(dl.wx, dl.wy);
+    if (w < 1e-9) return null;
+    const dir = { x: dl.wx / w, y: -dl.wy / w };
+    const pa = toS(a.x, a.y);
+    const pb = toS(b.x, b.y);
+    const offset = 36;
+    const tailA = { x: pa.x - dir.x * offset, y: pa.y - dir.y * offset };
+    const tailB = { x: pb.x - dir.x * offset, y: pb.y - dir.y * offset };
+    const segLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+    const count = clamp(Math.round(segLen / 26), 3, 11);
+    const arrows: React.ReactNode[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const t = count === 1 ? 0.5 : i / (count - 1);
+      const base = { x: tailA.x + (tailB.x - tailA.x) * t, y: tailA.y + (tailB.y - tailA.y) * t };
+      const tip = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t };
+      arrows.push(<Arrow key={i} x1={base.x} y1={base.y} x2={tip.x} y2={tip.y} head={7} width={1.4} />);
+    }
+    const mid = { x: (tailA.x + tailB.x) / 2, y: (tailA.y + tailB.y) / 2 };
+    const label = { x: mid.x - dir.x * 12, y: mid.y - dir.y * 12 };
+    return (
+      <g key={`dist-${dl.element}`}>
+        <line x1={tailA.x} y1={tailA.y} x2={tailB.x} y2={tailB.y} stroke="var(--load)" strokeWidth={1.7} />
+        {arrows}
+        <text x={label.x} y={label.y} textAnchor="middle" className="load-label">
+          {fmt(w, 1)} kN/m
+        </text>
+      </g>
+    );
+  });
+
+  const nodalLoadNodes = model.nodal_loads.map((load) => {
+    const node = nodesById.get(load.node);
+    if (!node) return null;
+    const p = toS(node.x, node.y);
+    const items: React.ReactNode[] = [];
+    const length = 42;
+    if (Math.abs(load.fx) > 1e-9) {
+      const sign = Math.sign(load.fx);
+      items.push(
+        <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
+        <text key="fx-l" x={p.x - sign * (length + 6)} y={p.y - 6} textAnchor="middle" className="load-label">
+          {fmt(Math.abs(load.fx), 1)} kN
+        </text>,
+      );
+    }
+    if (Math.abs(load.fy) > 1e-9) {
+      const sign = Math.sign(load.fy);
+      items.push(
+        <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
+        <text key="fy-l" x={p.x + 8} y={p.y + sign * (length + 4)} textAnchor="start" className="load-label">
+          {fmt(Math.abs(load.fy), 1)} kN
+        </text>,
+      );
+    }
+    if (Math.abs(load.mz) > 1e-9) {
+      items.push(
+        <MomentArrow key="mz" x={p.x} y={p.y} value={load.mz} />,
+        <text key="mz-l" x={p.x + 22} y={p.y + 22} textAnchor="start" className="load-label">
+          {fmt(Math.abs(load.mz), 1)} kN·m
+        </text>,
+      );
+    }
+    return (
+      <g key={`load-${load.node}`}>{items}</g>
+    );
+  });
+
+  const memberNodes = model.elements.map((el) => {
+    const a = nodesById.get(el.i);
+    const b = nodesById.get(el.j);
+    if (!a || !b) return null;
+    const pa = toS(a.x, a.y);
+    const pb = toS(b.x, b.y);
+    const selected = selection?.kind === 'element' && selection.id === el.id;
+    const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+    const ux = (pb.x - pa.x) / len;
+    const uy = (pb.y - pa.y) / len;
+    const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+    const labelPos = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
+    const hingeSize = 4.5;
+    const hinges: React.ReactNode[] = [];
+    if (el.type === 'frame' && el.hinge_i) {
+      hinges.push(
+        <circle key="hi" cx={pa.x + ux * 10} cy={pa.y + uy * 10} r={hingeSize} className="hinge" />,
+      );
+    }
+    if (el.type === 'frame' && el.hinge_j) {
+      hinges.push(
+        <circle key="hj" cx={pb.x - ux * 10} cy={pb.y - uy * 10} r={hingeSize} className="hinge" />,
+      );
+    }
+    return (
+      <g key={`el-${el.id}`} pointerEvents="none">
+        {selected ? <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} className="member-halo" /> : null}
+        <line
+          x1={pa.x}
+          y1={pa.y}
+          x2={pb.x}
+          y2={pb.y}
+          className={`member ${el.type === 'truss' ? 'member-truss' : ''} ${selected ? 'is-selected' : ''}`}
+        />
+        {hinges}
+        <g transform={`translate(${labelPos.x} ${labelPos.y})`}>
+          <rect x={-10} y={-8} width={20} height={15} rx={5} className={`member-tag ${selected ? 'is-selected' : ''}`} />
+          <text x={0} y={3.5} textAnchor="middle" className="member-tag-text">
+            {fmtInt(el.id)}
+          </text>
+        </g>
+      </g>
+    );
+  });
+
+  const nodeMarks = model.nodes.map((n) => {
+    const p = toS(n.x, n.y);
+    const selected = selection?.kind === 'node' && selection.id === n.id;
+    const hovered = draft?.target === n.id;
+    return (
+      <g key={`node-${n.id}`} pointerEvents="none">
+        {selected ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
+        <circle cx={p.x} cy={p.y} r={selected ? 5.4 : 4.4} className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`} />
+        <text x={p.x + 9} y={p.y - 9} className="node-label">
+          {fmtInt(n.id)}
+        </text>
+      </g>
+    );
+  });
+
+  const draftLine = draft
+    ? (() => {
+        const fromNode = nodesById.get(draft.from);
+        if (!fromNode) return null;
+        const pa = toS(fromNode.x, fromNode.y);
+        const targetNode = draft.target !== null ? nodesById.get(draft.target) : null;
+        const endWorld = targetNode ? { x: targetNode.x, y: targetNode.y } : { x: snap(draft.cursor.x), y: snap(draft.cursor.y) };
+        const pe = toS(endWorld.x, endWorld.y);
+        return (
+          <g pointerEvents="none">
+            <line x1={pa.x} y1={pa.y} x2={pe.x} y2={pe.y} className="draft-line" />
+            <circle cx={pe.x} cy={pe.y} r={5} className="draft-end" />
+          </g>
+        );
+      })()
+    : null;
+
+  const cursorCoords = cursor ? (
+    <div className="hud hud-coords" dir="ltr">
+      <span>x</span> {fmt(cursor.x, 2)} <span className="muted-inline">m</span>
+      <span className="coord-sep" />
+      <span>y</span> {fmt(cursor.y, 2)} <span className="muted-inline">m</span>
+    </div>
+  ) : null;
+
+  const tools: Array<{ id: Tool; label: string; icon: React.ReactNode; hint: string }> = [
+    { id: 'select', label: 'انتخاب', icon: <IconCursor size={16} />, hint: 'انتخاب و جابه‌جایی گره‌ها' },
+    { id: 'node', label: 'گره', icon: <IconNodeAdd size={16} />, hint: 'افزودن گره روی شبکه' },
+    { id: 'element', label: 'عضو', icon: <IconMember size={16} />, hint: 'اتصال دو گره با عضو جدید' },
+  ];
+
+  return (
+    <div className="stage" ref={containerRef}>
+      <svg
+        ref={svgRef}
+        className="stage-svg"
+        width={size.w}
+        height={size.h}
+        viewBox={`0 0 ${size.w} ${size.h}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerLeave={() => setCursor(null)}
+        style={{ cursor: tool === 'select' ? (dragRef.current?.type === 'pan' ? 'grabbing' : 'default') : 'crosshair' }}
+      >
+        {grid}
+        {diagramNodes}
+        {deformedNodes}
+        {supportNodes}
+        {memberNodes}
+        {distributedLoadNodes}
+        {nodalLoadNodes}
+        {nodeMarks}
+        {draftLine}
+      </svg>
+
+      <div className="hud hud-tools" role="toolbar" aria-label="ابزارهای ترسیم">
+        {tools.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            title={item.hint}
+            aria-pressed={tool === item.id}
+            className={`tool-btn ${tool === item.id ? 'is-active' : ''}`}
+            onClick={() => onToolChange(item.id)}
+          >
+            {item.icon}
+            <span>{item.label}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="hud hud-zoom">
+        <button type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onClick={() => zoomBy(1.25)}>
+          <IconPlus size={16} />
+        </button>
+        <button type="button" title="کوچک‌نمایی" aria-label="کوچک‌نمایی" onClick={() => zoomBy(0.8)}>
+          <IconMinus size={16} />
+        </button>
+        <span className="hud-divider" />
+        <button type="button" title="تنظیم دید روی مدل" aria-label="تنظیم دید روی مدل" onClick={fit}>
+          <IconFit size={16} />
+        </button>
+      </div>
+
+      {cursorCoords}
+
+      {diagram.deformed && result && maxDisp > 1e-12 ? (
+        <div className="hud hud-note">
+          بزرگ‌نمایی تغییرشکل: <span dir="ltr">×{fmt(deformScale, 0)}</span>
+        </div>
+      ) : null}
+
+      {tool === 'element' ? (
+        <div className="hud hud-hint">
+          {draft ? 'گرهٔ دوم را انتخاب کنید' : 'گرهٔ شروع عضو را انتخاب کنید'}
+        </div>
+      ) : null}
+
+      {error ? (
+        <div className="canvas-error" role="alert">
+          {error}
+        </div>
+      ) : null}
+    </div>
+  );
+}

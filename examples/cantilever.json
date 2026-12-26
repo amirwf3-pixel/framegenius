@@ -1,18 +1,46 @@
 {
   "name": "تیر طره‌ای فولادی",
-  "description": "کنسول ۴ متری با مقطع I، بار متمرکز ۱۵ kN در نوک.",
+  "description": "کنسول ۴ متری با مقطع I و بار متمرکز ۱۵ kN در نوک.",
   "nodes": [
-    {"id": 1, "x": 0, "y": 0},
-    {"id": 2, "x": 4, "y": 0}
+    {
+      "id": 1,
+      "x": 0,
+      "y": 0
+    },
+    {
+      "id": 2,
+      "x": 4,
+      "y": 0
+    }
   ],
   "elements": [
-    {"id": 1, "i": 1, "j": 2, "type": "frame", "E": 200000000, "A": 0.01, "I": 0.0002, "hinge_i": false, "hinge_j": false}
+    {
+      "id": 1,
+      "i": 1,
+      "j": 2,
+      "type": "frame",
+      "E": 200000000,
+      "A": 0.01,
+      "I": 0.0002,
+      "hinge_i": false,
+      "hinge_j": false
+    }
   ],
   "supports": [
-    {"node": 1, "ux": true, "uy": true, "rz": true}
+    {
+      "node": 1,
+      "ux": true,
+      "uy": true,
+      "rz": true
+    }
   ],
   "nodal_loads": [
-    {"node": 2, "fx": 0, "fy": -15, "mz": 0}
+    {
+      "node": 2,
+      "fx": 0,
+      "fy": -15,
+      "mz": 0
+    }
   ],
   "distributed_loads": []
 }

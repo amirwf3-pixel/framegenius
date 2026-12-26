@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "FrameGenius: 2D frame and truss analysis workbench (direct stiffness method)"
+message: "If you use FrameGenius in teaching, research, or engineering review, please cite it as below."
+type: software
+authors:
+  - family-names: Ahmad
+    given-names: Amir
+    email: amir.wf3@gmail.com
+repository-code: "https://github.com/amirwf3-pixel/framegenius"
+license: MIT
+version: 1.0.0
+date-released: 2026-12-26
+keywords:
+  - structural analysis
+  - direct stiffness method
+  - 2D frame
+  - truss
+  - finite element
+  - civil engineering
