@@ -1,0 +1,130 @@
+{
+  "name": "Fixed-base portal frame with lateral load",
+  "reference": "Castigliano (axial deformation neglected): ΔB = 256/(3EI) = 0.5267 mm; R_A = (−10, −16/3, +24); R_D = (−10, +16/3, +24); column base moment −24, beam end moments ±16 kN·m.",
+  "tolerance": 0.0001,
+  "model": {
+    "name": "Portal frame — sway",
+    "description": "",
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": 2,
+        "x": 0,
+        "y": 4
+      },
+      {
+        "id": 3,
+        "x": 6,
+        "y": 4
+      },
+      {
+        "id": 4,
+        "x": 6,
+        "y": 0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 2,
+        "i": 2,
+        "j": 3,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 3,
+        "i": 3,
+        "j": 4,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      },
+      {
+        "node": 4,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      }
+    ],
+    "nodal_loads": [
+      {
+        "node": 2,
+        "fx": 20.0,
+        "fy": 0,
+        "mz": 0
+      }
+    ],
+    "distributed_loads": []
+  },
+  "expect": {
+    "nodes": [
+      {
+        "id": 2,
+        "ux": 0.0005267489711934157,
+        "uy": 0.0
+      }
+    ],
+    "reactions": [
+      {
+        "node": 1,
+        "rx": -10.0,
+        "ry": -5.333333333333333,
+        "rm": 24.0
+      },
+      {
+        "node": 4,
+        "rx": -10.0,
+        "ry": 5.333333333333333,
+        "rm": 24.0
+      }
+    ],
+    "member_moments": [
+      {
+        "element": 1,
+        "moment_i": -24.0,
+        "moment_j": 16.0
+      },
+      {
+        "element": 2,
+        "moment_i": 16.0,
+        "moment_j": -16.0
+      },
+      {
+        "element": 3,
+        "moment_i": -16.0,
+        "moment_j": 24.0
+      }
+    ],
+    "max_moment": 24.0
+  }
+}

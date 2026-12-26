@@ -1,0 +1,122 @@
+{
+  "name": "Fixed-base portal frame with beam UDL",
+  "reference": "Castigliano + symmetry: H = 16.875 kN, R = 60 kN, M_base = ∓22.5 kN·m; beam end moments −45 kN·m; beam midspan +45 kN·m; δmid = 0.4924 mm.",
+  "tolerance": 0.0001,
+  "model": {
+    "name": "Portal frame — gravity",
+    "description": "",
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": 2,
+        "x": 0,
+        "y": 4
+      },
+      {
+        "id": 3,
+        "x": 6,
+        "y": 4
+      },
+      {
+        "id": 4,
+        "x": 6,
+        "y": 0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 2,
+        "i": 2,
+        "j": 3,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 3,
+        "i": 3,
+        "j": 4,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 10000.0,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      },
+      {
+        "node": 4,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      }
+    ],
+    "nodal_loads": [],
+    "distributed_loads": [
+      {
+        "element": 2,
+        "wx": 0,
+        "wy": -20.0
+      }
+    ]
+  },
+  "expect": {
+    "reactions": [
+      {
+        "node": 1,
+        "rx": 16.875,
+        "ry": 60.0,
+        "rm": -22.5
+      },
+      {
+        "node": 4,
+        "rx": -16.875,
+        "ry": 60.0,
+        "rm": 22.5
+      }
+    ],
+    "member_moments": [
+      {
+        "element": 1,
+        "moment_i": 22.5,
+        "moment_j": -45.0
+      },
+      {
+        "element": 2,
+        "moment_i": -45.0,
+        "moment_j": -45.0
+      },
+      {
+        "element": 3,
+        "moment_i": -45.0,
+        "moment_j": 22.5
+      }
+    ],
+    "max_moment": 45.0
+  }
+}

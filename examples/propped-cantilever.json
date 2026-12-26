@@ -1,0 +1,22 @@
+{
+  "name": "تیر طره‌ای مهارشده با مفصل",
+  "description": "تیر ۶ متری با تکیه‌گاه لولایی در ابتدا (مفصل) و گیردار در انتها، بار گستردهٔ ۲۰ kN/m.",
+  "nodes": [
+    {"id": 1, "x": 0, "y": 0},
+    {"id": 2, "x": 3, "y": 0},
+    {"id": 3, "x": 6, "y": 0}
+  ],
+  "elements": [
+    {"id": 1, "i": 1, "j": 2, "type": "frame", "E": 30000000, "A": 0.09, "I": 0.0054, "hinge_i": true, "hinge_j": false},
+    {"id": 2, "i": 2, "j": 3, "type": "frame", "E": 30000000, "A": 0.09, "I": 0.0054, "hinge_i": false, "hinge_j": false}
+  ],
+  "supports": [
+    {"node": 1, "ux": true, "uy": true, "rz": false},
+    {"node": 3, "ux": true, "uy": true, "rz": true}
+  ],
+  "nodal_loads": [],
+  "distributed_loads": [
+    {"element": 1, "wx": 0, "wy": -20},
+    {"element": 2, "wx": 0, "wy": -20}
+  ]
+}

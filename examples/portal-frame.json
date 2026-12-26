@@ -1,0 +1,25 @@
+{
+  "name": "قاب پرتال یک‌دهانه با ستون‌های مهارشده",
+  "description": "قاب فولادی-بتنی همگن؛ بار گستردهٔ ۲۰ kN/m روی تیر و نیروی جانبی ۳۰ kN در تراز سقف.",
+  "nodes": [
+    {"id": 1, "x": 0, "y": 0},
+    {"id": 2, "x": 0, "y": 4},
+    {"id": 3, "x": 6, "y": 4},
+    {"id": 4, "x": 6, "y": 0}
+  ],
+  "elements": [
+    {"id": 1, "i": 1, "j": 2, "type": "frame", "E": 30000000, "A": 0.09, "I": 0.0054, "hinge_i": false, "hinge_j": false},
+    {"id": 2, "i": 2, "j": 3, "type": "frame", "E": 30000000, "A": 0.09, "I": 0.0054, "hinge_i": false, "hinge_j": false},
+    {"id": 3, "i": 3, "j": 4, "type": "frame", "E": 30000000, "A": 0.09, "I": 0.0054, "hinge_i": false, "hinge_j": false}
+  ],
+  "supports": [
+    {"node": 1, "ux": true, "uy": true, "rz": true},
+    {"node": 4, "ux": true, "uy": true, "rz": true}
+  ],
+  "nodal_loads": [
+    {"node": 2, "fx": 30, "fy": 0, "mz": 0}
+  ],
+  "distributed_loads": [
+    {"element": 2, "wx": 0, "wy": -20}
+  ]
+}

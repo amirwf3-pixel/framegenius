@@ -1,0 +1,103 @@
+{
+  "name": "Two-bar truss with apex load",
+  "reference": "Method of joints: N = −P√13/6 = −60.09 kN (compression); δv = P·Le/(2EA sin²θ) = 1.302 mm; Rvert = 50 kN each; inward horizontal thrust P/3 = 33.33 kN at each support.",
+  "tolerance": 1e-06,
+  "model": {
+    "name": "Two-bar truss",
+    "description": "",
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0,
+        "y": 0
+      },
+      {
+        "id": 2,
+        "x": 2,
+        "y": 3
+      },
+      {
+        "id": 3,
+        "x": 4,
+        "y": 0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "truss",
+        "E": 200000000.0,
+        "A": 0.001,
+        "I": 0
+      },
+      {
+        "id": 2,
+        "i": 2,
+        "j": 3,
+        "type": "truss",
+        "E": 200000000.0,
+        "A": 0.001,
+        "I": 0
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      },
+      {
+        "node": 3,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      }
+    ],
+    "nodal_loads": [
+      {
+        "node": 2,
+        "fx": 0,
+        "fy": -100.0,
+        "mz": 0
+      }
+    ],
+    "distributed_loads": []
+  },
+  "expect": {
+    "nodes": [
+      {
+        "id": 2,
+        "ux": 0.0,
+        "uy": -0.001302004627250885,
+        "rz": 0.0
+      }
+    ],
+    "reactions": [
+      {
+        "node": 1,
+        "rx": 33.333333333333336,
+        "ry": 50.0
+      },
+      {
+        "node": 3,
+        "rx": -33.333333333333336,
+        "ry": 50.0
+      }
+    ],
+    "member_axial": [
+      {
+        "element": 1,
+        "axial_i": -60.092521257733154,
+        "axial_j": -60.092521257733154
+      },
+      {
+        "element": 2,
+        "axial_i": -60.092521257733154,
+        "axial_j": -60.092521257733154
+      }
+    ]
+  }
+}
