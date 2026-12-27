@@ -13,7 +13,7 @@ import {
   type MemberDefaults,
   type Selection,
 } from '../model/modelUtils';
-import { IconCursor, IconEnvelope, IconFit, IconLayers, IconMember, IconMinus, IconNodeAdd, IconPlus } from './Icons';
+import { IconClose, IconCursor, IconEnvelope, IconFit, IconLayers, IconMember, IconMinus, IconNodeAdd, IconPlus } from './Icons';
 
 export type Tool = 'select' | 'node' | 'element';
 
@@ -118,7 +118,37 @@ const LABEL_OFFSETS: Array<[number, number]> = [
   [30, -14],
   [-30, 14],
   [30, 14],
+  [0, -42],
+  [0, 42],
+  [-44, 0],
+  [44, 0],
+  [-44, -14],
+  [44, -14],
+  [-44, 14],
+  [44, 14],
+  [-30, -28],
+  [30, -28],
+  [-30, 28],
+  [30, 28],
+  [-16, -28],
+  [16, -28],
+  [-16, 28],
+  [16, 28],
+  [0, -56],
+  [0, 56],
+  [-58, 0],
+  [58, 0],
+  [-58, -28],
+  [58, -28],
+  [-58, 28],
+  [58, 28],
 ];
+
+function overlapArea(a: LabelSeed, b: LabelSeed): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
 
 function placeDiagramLabels(
   candidates: LabelCandidate[],
@@ -135,6 +165,7 @@ function placeDiagramLabels(
     const w = candidate.text.length * 6.2 + 8;
     const h = 14;
     let chosen: { x: number; y: number } | null = null;
+    let fallback: { x: number; y: number; overlap: number } | null = null;
     for (const [dx, dy] of LABEL_OFFSETS) {
       const cx = clamp(candidate.x + dx, w / 2 + 4, size.w - w / 2 - 4);
       const cy = clamp(candidate.y + dy, 10, size.h - 10);
@@ -148,13 +179,14 @@ function placeDiagramLabels(
         continue;
       }
       const box = { x: cx - w / 2, y: cy - 7, w, h };
-      const overlaps = placed.some(
-        (p) => !(box.x + box.w <= p.x || p.x + p.w <= box.x || box.y + box.h <= p.y || p.y + p.h <= box.y),
-      );
-      if (overlaps) continue;
-      chosen = { x: cx, y: cy };
-      break;
+      const overlap = placed.reduce((sum, p) => sum + overlapArea(box, p), 0);
+      if (overlap === 0) {
+        chosen = { x: cx, y: cy };
+        break;
+      }
+      if (!fallback || overlap < fallback.overlap) fallback = { x: cx, y: cy, overlap };
     }
+    if (!chosen && fallback) chosen = { x: fallback.x, y: fallback.y };
     if (!chosen) continue;
     placed.push({ x: chosen.x - w / 2, y: chosen.y - 7, w, h });
     placedTexts.push({ x: chosen.x, y: chosen.y, text: candidate.text, node: candidate.node });
@@ -232,7 +264,7 @@ function Arrow({
   const by = y2 - uy * head;
   const w = head * 0.4;
   return (
-    <g>
+    <g className="load-arrow">
       <line
         x1={x1}
         y1={y1}
@@ -264,7 +296,7 @@ function MomentArrow({ x, y, value }: { x: number; y: number; value: number }) {
   const nx = -ty;
   const ny = tx;
   return (
-    <g stroke="var(--load)" fill="none">
+    <g className="load-arrow" stroke="var(--load)" fill="none">
       <path
         d={`M ${p0.x} ${p0.y} A ${r} ${r} 0 ${sweep > Math.PI ? 1 : 0} ${arcSweep} ${p1.x} ${p1.y}`}
         strokeWidth={1.7}
@@ -409,6 +441,7 @@ export function CanvasView({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ cx: 3, cy: 2, zoom: 70 });
   const [cursor, setCursor] = useState<P | null>(null);
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 980px)').matches);
   const [draft, setDraft] = useState<{ from: number; cursor: P; target: number | null } | null>(null);
   const [hover, setHover] = useState<{ element: number; x: number; sx: number; sy: number } | null>(null);
   const dragRef = useRef<Drag>(null);
@@ -437,6 +470,14 @@ export function CanvasView({
     });
     ro.observe(el);
     return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 980px)');
+    const update = () => setCompact(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
   }, []);
 
   const fit = useCallback(() => {
@@ -834,8 +875,227 @@ export function CanvasView({
     );
   })();
 
-  const labelSeeds = useMemo<LabelSeed[]>(() => {
+  const loadLayout = useMemo(() => {
     const seeds: LabelSeed[] = [];
+    const distributedNodes: React.ReactNode[] = [];
+    const pointNodes: React.ReactNode[] = [];
+    const nodalNodes: React.ReactNode[] = [];
+    if (!diagram.loads) return { distributedNodes, pointNodes, nodalNodes, seeds };
+    const factorOf = (loadCase: string | undefined): number => loadFactors[loadCase ?? 'D'] ?? 0;
+    const addTextSeed = (x: number, y: number, text: string, anchor: 'start' | 'middle' | 'end') => {
+      const w = text.length * 6.2 + 8;
+      const left = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
+      seeds.push({ x: left - 2, y: y - 11, w: w + 4, h: 16 });
+    };
+    const addSegmentSeed = (x1: number, y1: number, x2: number, y2: number, pad = 4) => {
+      seeds.push({
+        x: Math.min(x1, x2) - pad,
+        y: Math.min(y1, y2) - pad,
+        w: Math.abs(x2 - x1) + pad * 2,
+        h: Math.abs(y2 - y1) + pad * 2,
+      });
+    };
+    const addBoxSeed = (x: number, y: number, w: number, h: number) => {
+      seeds.push({ x, y, w, h });
+    };
+
+    model.distributed_loads.forEach((dl, idx) => {
+      const alpha = factorOf(loadCaseOf(dl));
+      if (alpha === 0) return;
+      const el = elementsById.get(dl.element);
+      if (!el) return;
+      const a = nodesById.get(el.i);
+      const b = nodesById.get(el.j);
+      if (!a || !b) return;
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 1e-9) return;
+      const c = (b.x - a.x) / L;
+      const s = (b.y - a.y) / L;
+      const [g1raw, g2raw] = globalDistEnds(dl, c, s);
+      const g1: [number, number] = [alpha * g1raw[0], alpha * g1raw[1]];
+      const g2: [number, number] = [alpha * g2raw[0], alpha * g2raw[1]];
+      const mags = [Math.hypot(g1[0], g1[1]), Math.hypot(g2[0], g2[1])];
+      const maxMag = Math.max(mags[0], mags[1]);
+      if (maxMag < 1e-9) return;
+      const a0 = dl.a ?? 0;
+      const b0 = dl.b ?? L;
+      if (b0 - a0 < 1e-9) return;
+      const pa = toS(a.x, a.y);
+      const pb = toS(b.x, b.y);
+      const segLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+      const count = clamp(Math.round((segLen * (b0 - a0)) / L / 26) + 1, 3, 11);
+      const maxLen = 34;
+      const tails: P[] = [];
+      const arrows: React.ReactNode[] = [];
+      for (let i = 0; i < count; i += 1) {
+        const frac = count === 1 ? 0.5 : i / (count - 1);
+        const t = a0 + (b0 - a0) * frac;
+        const px = pa.x + (pb.x - pa.x) * (t / L);
+        const py = pa.y + (pb.y - pa.y) * (t / L);
+        const gx = g1[0] + (g2[0] - g1[0]) * frac;
+        const gy = g1[1] + (g2[1] - g1[1]) * frac;
+        const mag = Math.hypot(gx, gy);
+        if (mag < 1e-9) {
+          tails.push({ x: px, y: py });
+          continue;
+        }
+        const dir = { x: gx / mag, y: -gy / mag };
+        const len = Math.max(10, (maxLen * mag) / maxMag);
+        const tail = { x: px - dir.x * len, y: py - dir.y * len };
+        tails.push(tail);
+        addSegmentSeed(tail.x, tail.y, px, py, 4);
+        arrows.push(<Arrow key={i} x1={tail.x} y1={tail.y} x2={px} y2={py} head={7} width={1.4} />);
+      }
+      const tailPath = tails.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+      const mid = tails[Math.floor(tails.length / 2)];
+      const uniform = Math.abs(mags[0] - mags[1]) < 1e-6;
+      const label = uniform
+        ? `${fmt(mags[0], 1)} kN/m`
+        : `${fmt(mags[0], 1)}→${fmt(mags[1], 1)} kN/m`;
+      const isLocal = dl.axes === 'local';
+      const partial = a0 > 1e-9 || b0 < L - 1e-9;
+      const fullLabel = `${label}${isLocal ? ' · محلی' : ''}${partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}`;
+      const labelW = fullLabel.length * 6.2 + 8;
+      const lx = clamp(mid.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
+      const ly = clamp(mid.y - 8, 14, size.h - 8);
+      addTextSeed(lx, ly, fullLabel, 'middle');
+      distributedNodes.push(
+        <g key={`dist-${idx}`}>
+          <path d={tailPath} fill="none" stroke="var(--load)" strokeWidth={1.7} />
+          {arrows}
+          <text x={lx} y={ly} textAnchor="middle" className="load-label">
+            {fullLabel}
+          </text>
+        </g>,
+      );
+    });
+
+    (model.point_loads ?? []).forEach((pl, idx) => {
+      const alpha = factorOf(loadCaseOf(pl));
+      if (alpha === 0) return;
+      const el = elementsById.get(pl.element);
+      if (!el) return;
+      const a = nodesById.get(el.i);
+      const b = nodesById.get(el.j);
+      if (!a || !b) return;
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 1e-9) return;
+      const c = (b.x - a.x) / L;
+      const s = (b.y - a.y) / L;
+      let gx = pl.fx;
+      let gy = pl.fy;
+      if (pl.axes === 'local') {
+        gx = c * pl.fx - s * pl.fy;
+        gy = s * pl.fx + c * pl.fy;
+      }
+      gx *= alpha;
+      gy *= alpha;
+      const mag = Math.hypot(gx, gy);
+      if (mag < 1e-9) return;
+      const wx = a.x + c * pl.a;
+      const wy = a.y + s * pl.a;
+      const p = toS(wx, wy);
+      const dir = { x: gx / mag, y: -gy / mag };
+      const len = 44;
+      const tail = { x: p.x - dir.x * len, y: p.y - dir.y * len };
+      const label = `${fmt(mag, 1)} kN`;
+      const labelW = label.length * 6.2 + 8;
+      const lx = clamp(tail.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
+      const ly = clamp(tail.y - 6, 14, size.h - 8);
+      addSegmentSeed(tail.x, tail.y, p.x, p.y, 4);
+      addBoxSeed(p.x - 5, p.y - 5, 10, 10);
+      addTextSeed(lx, ly, label, 'middle');
+      pointNodes.push(
+        <g key={`pl-${idx}`}>
+          <Arrow x1={tail.x} y1={tail.y} x2={p.x} y2={p.y} head={8} width={1.7} />
+          <circle cx={p.x} cy={p.y} r={3} className="point-load-dot" />
+          <text x={lx} y={ly} textAnchor="middle" className="load-label">
+            {label}
+          </text>
+        </g>,
+      );
+    });
+
+    model.nodal_loads.forEach((load, idx) => {
+      const alpha = factorOf(loadCaseOf(load));
+      if (alpha === 0) return;
+      const node = nodesById.get(load.node);
+      if (!node) return;
+      const fx = alpha * load.fx;
+      const fy = alpha * load.fy;
+      const mz = alpha * load.mz;
+      const p = toS(node.x, node.y);
+      const items: React.ReactNode[] = [];
+      const margin = 8;
+      if (Math.abs(fx) > 1e-9) {
+        const sign = Math.sign(fx);
+        const avail = sign > 0 ? p.x - margin : size.w - margin - p.x;
+        const length = clamp(avail - 8, 10, 42);
+        const label = `${fmt(Math.abs(fx), 1)} kN`;
+        const labelW = label.length * 6.2 + 8;
+        const lx = clamp(p.x - sign * (length + 8), labelW / 2 + 4, size.w - labelW / 2 - 4);
+        const ly = clamp(p.y - 8, 14, size.h - 8);
+        addSegmentSeed(p.x - sign * length, p.y, p.x - sign * 6, p.y, 4);
+        addTextSeed(lx, ly, label, 'middle');
+        items.push(
+          <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
+          <text key="fx-l" x={lx} y={ly} textAnchor="middle" className="load-label">
+            {label}
+          </text>,
+        );
+      }
+      if (Math.abs(fy) > 1e-9) {
+        const sign = Math.sign(fy);
+        const avail = sign > 0 ? size.h - margin - p.y : p.y - margin;
+        const length = clamp(avail - 8, 10, 42);
+        const label = `${fmt(Math.abs(fy), 1)} kN`;
+        const labelW = label.length * 6.2 + 8;
+        const preferRight = p.x + 8 + labelW <= size.w - 4;
+        const lx = preferRight ? p.x + 8 : clamp(p.x - 8, labelW + 4, size.w - 4);
+        const ly = clamp(p.y + sign * (length + 8), 14, size.h - 8);
+        addSegmentSeed(p.x, p.y + sign * length, p.x, p.y + sign * 6, 4);
+        addTextSeed(lx, ly, label, preferRight ? 'start' : 'end');
+        items.push(
+          <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
+          <text key="fy-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
+            {label}
+          </text>,
+        );
+      }
+      if (Math.abs(mz) > 1e-9) {
+        const label = `${fmt(Math.abs(mz), 1)} kN·m`;
+        const labelW = label.length * 6.2 + 8;
+        const preferRight = p.x + 22 + labelW <= size.w - 4;
+        const lx = preferRight ? p.x + 22 : clamp(p.x - 22, labelW + 4, size.w - 4);
+        const ly = clamp(p.y + 22, 14, size.h - 8);
+        addBoxSeed(p.x - 20, p.y - 20, 40, 40);
+        addTextSeed(lx, ly, label, preferRight ? 'start' : 'end');
+        items.push(
+          <MomentArrow key="mz" x={p.x} y={p.y} value={mz} />,
+          <text key="mz-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
+            {label}
+          </text>,
+        );
+      }
+      nodalNodes.push(<g key={`load-${idx}`}>{items}</g>);
+    });
+
+    return { distributedNodes, pointNodes, nodalNodes, seeds };
+  }, [
+    diagram.loads,
+    elementsById,
+    loadFactors,
+    model.distributed_loads,
+    model.nodal_loads,
+    model.point_loads,
+    nodesById,
+    size.h,
+    size.w,
+    toS,
+  ]);
+
+  const labelSeeds = useMemo<LabelSeed[]>(() => {
+    const seeds: LabelSeed[] = [...loadLayout.seeds];
     for (const n of model.nodes) {
       const p = toS(n.x, n.y);
       seeds.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
@@ -853,8 +1113,24 @@ export function CanvasView({
       const lp = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
       seeds.push({ x: lp.x - 12, y: lp.y - 10, w: 24, h: 18 });
     }
+    for (const sup of model.supports) {
+      const n = nodesById.get(sup.node);
+      if (!n) continue;
+      const p = toS(n.x, n.y);
+      const horizontalRoller = sup.ux && !sup.uy;
+      seeds.push({
+        x: horizontalRoller ? p.x - 34 : p.x - 22,
+        y: p.y - 8,
+        w: horizontalRoller ? 56 : 44,
+        h: 38,
+      });
+      if (Math.abs(sup.angle ?? 0) > 1e-9) seeds.push({ x: p.x - 34, y: p.y - 34, w: 68, h: 68 });
+      if ((sup.settle_ux ?? 0) !== 0 || (sup.settle_uy ?? 0) !== 0 || (sup.settle_rz ?? 0) !== 0) {
+        seeds.push({ x: p.x + 10, y: p.y - 14, w: 90, h: 40 });
+      }
+    }
     return seeds;
-  }, [model.nodes, model.elements, nodesById, toS]);
+  }, [loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
 
   const diagramNodes = useMemo(() => {
     const showEnvelope = envelope !== null && viewSource === 'envelope';
@@ -1142,184 +1418,6 @@ export function CanvasView({
     [model.nodes, supportsByNode, toS],
   );
 
-  const factorOf = (loadCase: string | undefined): number => loadFactors[loadCase ?? 'D'] ?? 0;
-
-  const distributedLoadNodes = diagram.loads
-    ? model.distributed_loads.map((dl, idx) => {
-        const alpha = factorOf(loadCaseOf(dl));
-        if (alpha === 0) return null;
-        const el = elementsById.get(dl.element);
-        if (!el) return null;
-        const a = nodesById.get(el.i);
-        const b = nodesById.get(el.j);
-        if (!a || !b) return null;
-        const L = Math.hypot(b.x - a.x, b.y - a.y);
-        if (L < 1e-9) return null;
-        const c = (b.x - a.x) / L;
-        const s = (b.y - a.y) / L;
-        const [g1raw, g2raw] = globalDistEnds(dl, c, s);
-        const g1: [number, number] = [alpha * g1raw[0], alpha * g1raw[1]];
-        const g2: [number, number] = [alpha * g2raw[0], alpha * g2raw[1]];
-        const mags = [Math.hypot(g1[0], g1[1]), Math.hypot(g2[0], g2[1])];
-        const maxMag = Math.max(mags[0], mags[1]);
-        if (maxMag < 1e-9) return null;
-        const a0 = dl.a ?? 0;
-        const b0 = dl.b ?? L;
-        if (b0 - a0 < 1e-9) return null;
-        const pa = toS(a.x, a.y);
-        const pb = toS(b.x, b.y);
-        const segLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-        const count = clamp(Math.round((segLen * (b0 - a0)) / L / 26) + 1, 3, 11);
-        const maxLen = 34;
-        const tails: P[] = [];
-        const arrows: React.ReactNode[] = [];
-        for (let i = 0; i < count; i += 1) {
-          const frac = count === 1 ? 0.5 : i / (count - 1);
-          const t = a0 + (b0 - a0) * frac;
-          const px = pa.x + (pb.x - pa.x) * (t / L);
-          const py = pa.y + (pb.y - pa.y) * (t / L);
-          const gx = g1[0] + (g2[0] - g1[0]) * frac;
-          const gy = g1[1] + (g2[1] - g1[1]) * frac;
-          const mag = Math.hypot(gx, gy);
-          if (mag < 1e-9) {
-            tails.push({ x: px, y: py });
-            continue;
-          }
-          const dir = { x: gx / mag, y: -gy / mag };
-          const len = Math.max(10, (maxLen * mag) / maxMag);
-          const tail = { x: px - dir.x * len, y: py - dir.y * len };
-          tails.push(tail);
-          arrows.push(<Arrow key={i} x1={tail.x} y1={tail.y} x2={px} y2={py} head={7} width={1.4} />);
-        }
-        const tailPath = tails.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-        const mid = tails[Math.floor(tails.length / 2)];
-        const uniform = Math.abs(mags[0] - mags[1]) < 1e-6;
-        const label = uniform
-          ? `${fmt(mags[0], 1)} kN/m`
-          : `${fmt(mags[0], 1)}→${fmt(mags[1], 1)} kN/m`;
-        const isLocal = dl.axes === 'local';
-        const partial = a0 > 1e-9 || b0 < L - 1e-9;
-        const fullLabel = `${label}${isLocal ? ' · محلی' : ''}${partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}`;
-        const labelW = fullLabel.length * 6.2 + 8;
-        const lx = clamp(mid.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
-        const ly = clamp(mid.y - 8, 14, size.h - 8);
-        return (
-          <g key={`dist-${idx}`}>
-            <path d={tailPath} fill="none" stroke="var(--load)" strokeWidth={1.7} />
-            {arrows}
-            <text x={lx} y={ly} textAnchor="middle" className="load-label">
-              {fullLabel}
-            </text>
-          </g>
-        );
-      })
-    : null;
-
-  const pointLoadNodes = diagram.loads
-    ? (model.point_loads ?? []).map((pl, idx) => {
-        const alpha = factorOf(loadCaseOf(pl));
-        if (alpha === 0) return null;
-        const el = elementsById.get(pl.element);
-        if (!el) return null;
-        const a = nodesById.get(el.i);
-        const b = nodesById.get(el.j);
-        if (!a || !b) return null;
-        const L = Math.hypot(b.x - a.x, b.y - a.y);
-        if (L < 1e-9) return null;
-        const c = (b.x - a.x) / L;
-        const s = (b.y - a.y) / L;
-        let gx = pl.fx;
-        let gy = pl.fy;
-        if (pl.axes === 'local') {
-          gx = c * pl.fx - s * pl.fy;
-          gy = s * pl.fx + c * pl.fy;
-        }
-        gx *= alpha;
-        gy *= alpha;
-        const mag = Math.hypot(gx, gy);
-        if (mag < 1e-9) return null;
-        const wx = a.x + c * pl.a;
-        const wy = a.y + s * pl.a;
-        const p = toS(wx, wy);
-        const dir = { x: gx / mag, y: -gy / mag };
-        const len = 44;
-        const tail = { x: p.x - dir.x * len, y: p.y - dir.y * len };
-        const label = `${fmt(mag, 1)} kN`;
-        const labelW = label.length * 6.2 + 8;
-        const lx = clamp(tail.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
-        const ly = clamp(tail.y - 6, 14, size.h - 8);
-        return (
-          <g key={`pl-${idx}`}>
-            <Arrow x1={tail.x} y1={tail.y} x2={p.x} y2={p.y} head={8} width={1.7} />
-            <circle cx={p.x} cy={p.y} r={3} className="point-load-dot" />
-            <text x={lx} y={ly} textAnchor="middle" className="load-label">
-              {label}
-            </text>
-          </g>
-        );
-      })
-    : null;
-
-  const nodalLoadNodes = diagram.loads
-    ? model.nodal_loads.map((load, idx) => {
-        const alpha = factorOf(loadCaseOf(load));
-        if (alpha === 0) return null;
-        const node = nodesById.get(load.node);
-        if (!node) return null;
-        const fx = alpha * load.fx;
-        const fy = alpha * load.fy;
-        const mz = alpha * load.mz;
-        const p = toS(node.x, node.y);
-        const items: React.ReactNode[] = [];
-        const margin = 8;
-        if (Math.abs(fx) > 1e-9) {
-          const sign = Math.sign(fx);
-          const avail = sign > 0 ? p.x - margin : size.w - margin - p.x;
-          const length = clamp(avail - 8, 10, 42);
-          const label = `${fmt(Math.abs(fx), 1)} kN`;
-          const labelW = label.length * 6.2 + 8;
-          const lx = clamp(p.x - sign * (length + 8), labelW / 2 + 4, size.w - labelW / 2 - 4);
-          const ly = clamp(p.y - 8, 14, size.h - 8);
-          items.push(
-            <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
-            <text key="fx-l" x={lx} y={ly} textAnchor="middle" className="load-label">
-              {label}
-            </text>,
-          );
-        }
-        if (Math.abs(fy) > 1e-9) {
-          const sign = Math.sign(fy);
-          const avail = sign > 0 ? size.h - margin - p.y : p.y - margin;
-          const length = clamp(avail - 8, 10, 42);
-          const label = `${fmt(Math.abs(fy), 1)} kN`;
-          const labelW = label.length * 6.2 + 8;
-          const preferRight = p.x + 8 + labelW <= size.w - 4;
-          const lx = preferRight ? p.x + 8 : clamp(p.x - 8, labelW + 4, size.w - 4);
-          const ly = clamp(p.y + sign * (length + 8), 14, size.h - 8);
-          items.push(
-            <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
-            <text key="fy-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
-              {label}
-            </text>,
-          );
-        }
-        if (Math.abs(mz) > 1e-9) {
-          const label = `${fmt(Math.abs(mz), 1)} kN·m`;
-          const labelW = label.length * 6.2 + 8;
-          const preferRight = p.x + 22 + labelW <= size.w - 4;
-          const lx = preferRight ? p.x + 22 : clamp(p.x - 22, labelW + 4, size.w - 4);
-          const ly = clamp(p.y + 22, 14, size.h - 8);
-          items.push(
-            <MomentArrow key="mz" x={p.x} y={p.y} value={mz} />,
-            <text key="mz-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
-              {label}
-            </text>,
-          );
-        }
-        return <g key={`load-${idx}`}>{items}</g>;
-      })
-    : null;
-
   const memberNodes = useMemo(
     () =>
       model.elements.map((el) => {
@@ -1537,7 +1635,8 @@ export function CanvasView({
     : '';
 
   return (
-    <div className="stage" ref={containerRef}>
+    <div className="stage">
+      <div className="stage-canvas" ref={containerRef}>
       <svg
         ref={svgRef}
         className="stage-svg"
@@ -1560,9 +1659,9 @@ export function CanvasView({
         {deformedNodes}
         {memberNodes}
         {supportNodes}
-        {distributedLoadNodes}
-        {pointLoadNodes}
-        {nodalLoadNodes}
+        {loadLayout.distributedNodes}
+        {loadLayout.pointNodes}
+        {loadLayout.nodalNodes}
         {hoverMarker}
         {nodeMarks}
         {draftLine}
@@ -1647,7 +1746,7 @@ export function CanvasView({
 
       {cursorCoords}
 
-      {hoverInfo && hover ? (
+      {hoverInfo && hover && !compact ? (
         <div
           className="hover-card"
           style={{
@@ -1697,6 +1796,45 @@ export function CanvasView({
       {error ? (
         <div className="canvas-error" role="alert">
           {error}
+        </div>
+      ) : null}
+      </div>
+
+      {hoverInfo && hover && compact ? (
+        <div className="hover-bar" role="region" aria-label="اطلاعات عضو انتخاب‌شده">
+          <div className="hover-bar-main">
+            <span className="hover-bar-title">
+              عضو {fmtInt(hoverInfo.element)}
+              <span className="hover-x">x = {fmt(hoverInfo.x, 2)} m</span>
+            </span>
+            <span className="hover-bar-item">
+              <span className="hover-key">M</span>
+              <span className="hover-val">{hoverMomentText}</span>
+            </span>
+            <span className="hover-bar-item">
+              <span className="hover-key">V</span>
+              <span className="hover-val">{hoverShearText}</span>
+            </span>
+            <span className="hover-bar-item">
+              <span className="hover-key">N</span>
+              <span className="hover-val">{hoverAxialText}</span>
+              <span className="hover-tag">{hoverAxialTag}</span>
+            </span>
+            <span className="hover-bar-item">
+              <span className="hover-key">δ</span>
+              <span className="hover-val">{fmt(hoverInfo.disp * 1000, 2)} mm</span>
+              {hoverInfo.kind === 'envelope' ? <span className="hover-tag">بیشینه</span> : null}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="hover-bar-close"
+            aria-label="بستن کارت لمس"
+            title="بستن"
+            onClick={() => setHover(null)}
+          >
+            <IconClose size={14} />
+          </button>
         </div>
       ) : null}
     </div>

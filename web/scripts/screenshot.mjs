@@ -131,11 +131,32 @@ console.log('  wrote mobile.png');
 const mobileMember = await mobile.locator('.member').nth(1).boundingBox();
 if (mobileMember) {
   await mobile.touchscreen.tap(mobileMember.x + mobileMember.width / 2, mobileMember.y + mobileMember.height / 2);
-  await mobile.waitForSelector('.hover-card', { timeout: 2000 }).catch(() => {});
+  await mobile.waitForSelector('.hover-bar', { timeout: 2000 }).catch(() => {});
   await settle(200);
   await mobile.screenshot({ path: resolve(outDir, 'mobile-touch.png') });
   console.log('  wrote mobile-touch.png');
+  await mobile.locator('.hover-bar-close').tap().catch(() => {});
+  await settle(150);
 }
+
+async function mobilePickExample(namePattern) {
+  await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
+  await mobile.getByRole('menuitem', { name: namePattern }).click();
+  await mobile.evaluate(() => document.fonts.ready);
+  await mobile.waitForTimeout(500);
+  await mobile.locator('.toast').waitFor({ state: 'detached', timeout: 4000 }).catch(() => {});
+  await mobile.waitForTimeout(200);
+}
+
+await mobilePickExample(/^حالت‌ها و ترکیب‌های بار /);
+await mobile.screenshot({ path: resolve(outDir, 'mobile-envelope.png') });
+console.log('  wrote mobile-envelope.png');
+
+await mobilePickExample(/^خرپای وارن /);
+await mobile.getByRole('button', { name: /محوری N/ }).click();
+await mobile.waitForTimeout(450);
+await mobile.screenshot({ path: resolve(outDir, 'mobile-truss.png') });
+console.log('  wrote mobile-truss.png');
 
 await browser.close();
 if (errors.length) {

@@ -81,18 +81,22 @@ const loadDir = await page.locator('.load-label').first().evaluate((el) => {
 check('SVG load labels are LTR isolated', loadDir.direction === 'ltr' && loadDir.unicodeBidi === 'isolate', JSON.stringify(loadDir));
 check('fixed supports are drawn without hinge-like node dots', (await page.locator('.support-fixed').count()) === 2 && (await page.locator('.node-dot').count()) === 2);
 const refLabels = await page.locator('.diagram-label').allTextContents();
-check('column-base moments are labelled at both ends', refLabels.includes('−۱۴٫۲') && refLabels.includes('۵۷٫۹'), refLabels.join(' | '));
+check(
+  'important moment labels are all present',
+  ['−۱۴٫۲', '۵۷٫۹', '−۲۰٫۸', '−۶۸٫۷', '۴۶٫۹'].every((label) => refLabels.includes(label)),
+  refLabels.join(' | '),
+);
 const labelCheck = await page.evaluate(() => {
-  const boxes = [...document.querySelectorAll('.diagram-label')].map((el) => {
+  const boxOf = (el, inset = 0) => {
     const r = el.getBoundingClientRect();
-    return { text: el.textContent ?? '', x: r.left + 1, y: r.top + 1, w: Math.max(0, r.width - 2), h: Math.max(0, r.height - 2) };
-  });
-  let overlaps = 0;
+    return { x: r.left + inset, y: r.top + inset, w: Math.max(0, r.width - inset * 2), h: Math.max(0, r.height - inset * 2) };
+  };
+  const overlaps = (a, b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+  const boxes = [...document.querySelectorAll('.diagram-label')].map((el) => ({ text: el.textContent ?? '', ...boxOf(el, 1) }));
+  let overlapsCount = 0;
   for (let i = 0; i < boxes.length; i += 1) {
     for (let j = i + 1; j < boxes.length; j += 1) {
-      const a = boxes[i];
-      const b = boxes[j];
-      if (!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)) overlaps += 1;
+      if (overlaps(boxes[i], boxes[j])) overlapsCount += 1;
     }
   }
   let duplicates = 0;
@@ -103,9 +107,28 @@ const labelCheck = await page.evaluate(() => {
       if (a.text === b.text && Math.hypot(a.x + a.w / 2 - (b.x + b.w / 2), a.y + a.h / 2 - (b.y + b.h / 2)) < 18) duplicates += 1;
     }
   }
-  return { count: boxes.length, overlaps, duplicates };
+  const external = [
+    ...[...document.querySelectorAll('.load-label')].map((el) => ({ kind: 'load-label', text: el.textContent ?? '', ...boxOf(el) })),
+    ...[...document.querySelectorAll('.load-arrow')].map((el) => ({ kind: 'load-arrow', text: '', ...boxOf(el) })),
+    ...[...document.querySelectorAll('.support')].map((el) => ({ kind: 'support', text: '', ...boxOf(el) })),
+  ];
+  let externalOverlaps = 0;
+  const externalHits = [];
+  for (const label of boxes) {
+    for (const item of external) {
+      if (overlaps(label, item)) {
+        externalOverlaps += 1;
+        if (externalHits.length < 6) externalHits.push(`${label.text}×${item.kind}${item.text ? `(${item.text})` : ''}`);
+      }
+    }
+  }
+  return { count: boxes.length, overlaps: overlapsCount, duplicates, externalOverlaps, externalHits };
 });
-check('diagram labels do not overlap or duplicate', labelCheck.overlaps === 0 && labelCheck.duplicates === 0, JSON.stringify(labelCheck));
+check(
+  'diagram labels do not overlap or duplicate, and avoid loads, arrows and supports',
+  labelCheck.overlaps === 0 && labelCheck.duplicates === 0 && labelCheck.externalOverlaps === 0,
+  JSON.stringify(labelCheck),
+);
 const loadBounds = await page.evaluate(() => {
   const stage = document.querySelector('.stage')?.getBoundingClientRect();
   if (!stage) return false;
@@ -507,6 +530,31 @@ const mobileLoadBounds = await mobile.evaluate(() => {
   });
 });
 check('mobile load labels stay inside the canvas', mobileLoadBounds);
+const mobileLabelCheck = await mobile.evaluate(() => {
+  const boxOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  const overlaps = (a, b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+  const labels = [...document.querySelectorAll('.diagram-label')].map((el) => ({ text: el.textContent ?? '', ...boxOf(el) }));
+  const external = [
+    ...[...document.querySelectorAll('.load-label')].map((el) => ({ kind: 'load-label', ...boxOf(el) })),
+    ...[...document.querySelectorAll('.load-arrow')].map((el) => ({ kind: 'load-arrow', ...boxOf(el) })),
+    ...[...document.querySelectorAll('.support')].map((el) => ({ kind: 'support', ...boxOf(el) })),
+  ];
+  let overlapsCount = 0;
+  const hits = [];
+  for (const label of labels) {
+    for (const item of external) {
+      if (overlaps(label, item)) {
+        overlapsCount += 1;
+        if (hits.length < 6) hits.push(`${label.text}×${item.kind}`);
+      }
+    }
+  }
+  return { count: labels.length, overlaps: overlapsCount, hits };
+});
+check('mobile diagram labels avoid loads, arrows and supports', mobileLabelCheck.count > 0 && mobileLabelCheck.overlaps === 0, JSON.stringify(mobileLabelCheck));
 const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 check('mobile has no horizontal overflow', overflow <= 1, `overflow ${overflow}px`);
 await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
@@ -528,12 +576,52 @@ const touchMember = touchPage.locator('.member').nth(1);
 let touchBox = await touchMember.boundingBox();
 if (touchBox) {
   await touchPage.touchscreen.tap(touchBox.x + touchBox.width / 2, touchBox.y + touchBox.height / 2);
-  await touchPage.waitForSelector('.hover-card', { timeout: 2000 });
+  await touchPage.waitForSelector('.hover-bar', { timeout: 2000 });
 }
-const touchHoverText = (await touchPage.locator('.hover-card').count()) ? await touchPage.locator('.hover-card').innerText() : '';
+const touchHoverText = (await touchPage.locator('.hover-bar').count()) ? await touchPage.locator('.hover-bar').innerText() : '';
 check('touch tap on a member shows x, M, V, N and displacement', touchHoverText.includes('x =') && touchHoverText.includes('M') && touchHoverText.includes('V') && touchHoverText.includes('N') && touchHoverText.includes('δ'), touchHoverText.replace(/\n/g, ' | '));
+check('touch hover uses the compact bar, not a floating card', (await touchPage.locator('.hover-bar').count()) === 1 && (await touchPage.locator('.hover-card').count()) === 0);
+const touchBarLayout = await touchPage.evaluate(() => {
+  const bar = document.querySelector('.hover-bar')?.getBoundingClientRect();
+  const canvas = document.querySelector('.stage-canvas')?.getBoundingClientRect();
+  const panel = document.querySelector('.panel')?.getBoundingClientRect();
+  const point = document.querySelector('.hover-point')?.getBoundingClientRect();
+  const close = document.querySelector('.hover-bar-close');
+  if (!bar || !canvas || !panel || !point) return null;
+  const overlaps = (a, b) => !(a.bottom <= b.top || b.bottom <= a.top || a.right <= b.left || b.right <= a.left);
+  return {
+    barBelowCanvas: bar.top >= canvas.bottom - 1,
+    overlapsCanvas: overlaps(bar, canvas),
+    overlapsPanel: overlaps(bar, panel),
+    selectedMembers: document.querySelectorAll('.member.is-selected').length,
+    pointVisible: point.width > 0 && point.height > 0,
+    hasCloseButton: Boolean(close),
+  };
+});
+check(
+  'touch info bar sits outside the drawing area with a close button',
+  Boolean(touchBarLayout) &&
+    touchBarLayout.barBelowCanvas &&
+    !touchBarLayout.overlapsCanvas &&
+    !touchBarLayout.overlapsPanel &&
+    touchBarLayout.selectedMembers === 1 &&
+    touchBarLayout.pointVisible &&
+    touchBarLayout.hasCloseButton,
+  JSON.stringify(touchBarLayout),
+);
 await touchPage.waitForTimeout(350);
-check('touch hover stays visible after lifting the finger', (await touchPage.locator('.hover-card').count()) === 1);
+check('touch hover stays visible after lifting the finger', (await touchPage.locator('.hover-bar').count()) === 1);
+await touchPage.locator('.hover-bar-close').tap();
+await touchPage.waitForTimeout(180);
+check(
+  'touch close button hides the bar and keeps the selected member',
+  (await touchPage.locator('.hover-bar').count()) === 0 && (await touchPage.locator('.member.is-selected').count()) === 1,
+);
+touchBox = await touchMember.boundingBox();
+if (touchBox) {
+  await touchPage.touchscreen.tap(touchBox.x + touchBox.width / 2, touchBox.y + touchBox.height / 2);
+  await touchPage.waitForSelector('.hover-bar', { timeout: 2000 });
+}
 const touchClient = await touchContext.newCDPSession(touchPage);
 touchBox = await touchMember.boundingBox();
 if (touchBox) {
@@ -548,7 +636,7 @@ if (touchBox) {
   await touchPage.waitForTimeout(250);
 }
 const touchAfterDrag = await touchMember.boundingBox();
-check('touch drag on a member pans the canvas and hides hover', Boolean(touchBox && touchAfterDrag) && Math.abs(touchAfterDrag.x - touchBox.x) > 20 && (await touchPage.locator('.hover-card').count()) === 0, `${touchBox?.x} -> ${touchAfterDrag?.x}`);
+check('touch drag on a member pans the canvas and hides hover', Boolean(touchBox && touchAfterDrag) && Math.abs(touchAfterDrag.x - touchBox.x) > 20 && (await touchPage.locator('.hover-bar').count()) === 0, `${touchBox?.x} -> ${touchAfterDrag?.x}`);
 const touchStage = await touchPage.locator('.stage').boundingBox();
 let pinchBefore = await touchMember.boundingBox();
 if (touchStage) {
@@ -563,7 +651,7 @@ if (touchStage) {
   await touchPage.waitForTimeout(250);
 }
 const pinchAfter = await touchMember.boundingBox();
-check('pinch zoom changes the view and hides hover', Boolean(pinchBefore && pinchAfter) && pinchAfter.width > pinchBefore.width * 1.2 && (await touchPage.locator('.hover-card').count()) === 0, `${pinchBefore?.width} -> ${pinchAfter?.width}`);
+check('pinch zoom changes the view and hides hover', Boolean(pinchBefore && pinchAfter) && pinchAfter.width > pinchBefore.width * 1.2 && (await touchPage.locator('.hover-bar').count()) === 0, `${pinchBefore?.width} -> ${pinchAfter?.width}`);
 const zoomBefore = await touchMember.boundingBox();
 await touchPage.locator('.hud-zoom button[title="بزرگ‌نمایی"]').tap();
 await touchPage.waitForTimeout(250);
