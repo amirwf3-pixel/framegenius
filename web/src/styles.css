@@ -1184,6 +1184,10 @@ option {
   color: var(--muted);
 }
 
+.combo-note {
+  margin-top: 2px;
+}
+
 .selection-head {
   display: flex;
   align-items: flex-start;

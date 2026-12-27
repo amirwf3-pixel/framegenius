@@ -412,6 +412,16 @@ export function CanvasView({
   const [draft, setDraft] = useState<{ from: number; cursor: P; target: number | null } | null>(null);
   const [hover, setHover] = useState<{ element: number; x: number; sx: number; sy: number } | null>(null);
   const dragRef = useRef<Drag>(null);
+  const touchRef = useRef<{
+    pointerId: number;
+    element: number;
+    x: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const pinchRef = useRef<{ pointerIds: [number, number]; startDist: number; startView: View; startMid: P } | null>(null);
+  const activePointersRef = useRef<Map<number, P>>(new Map());
   const didInitialFit = useRef(false);
 
   const elementsById = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model.elements]);
@@ -460,6 +470,7 @@ export function CanvasView({
       const sx = event.clientX - rect.left;
       const sy = event.clientY - rect.top;
       const factor = Math.exp(-event.deltaY * 0.0014);
+      setHover(null);
       setView((current) => {
         const zoom = clamp(current.zoom * factor, 4, 420);
         const wx = current.cx + (sx - size.w / 2) / current.zoom;
@@ -558,8 +569,30 @@ export function CanvasView({
     const pt = pointFromEvent(event);
     const [wx, wy] = toW(pt.x, pt.y);
     const capture = () => svgRef.current?.setPointerCapture(event.pointerId);
+    const isTouch = event.pointerType === 'touch';
+
+    if (isTouch) {
+      activePointersRef.current.set(event.pointerId, pt);
+      if (activePointersRef.current.size === 2) {
+        const entries = [...activePointersRef.current.entries()];
+        const [id1, p1] = entries[0];
+        const [id2, p2] = entries[1];
+        pinchRef.current = {
+          pointerIds: [id1, id2],
+          startDist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+          startView: view,
+          startMid: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 },
+        };
+        touchRef.current = null;
+        dragRef.current = null;
+        setHover(null);
+        capture();
+        return;
+      }
+    }
 
     if (event.button === 1 || (tool === 'select' && event.altKey)) {
+      setHover(null);
       dragRef.current = { type: 'pan', sx: pt.x, sy: pt.y, view };
       capture();
       return;
@@ -597,6 +630,7 @@ export function CanvasView({
 
     const nodeId = hitNode(pt.x, pt.y);
     if (nodeId !== null) {
+      setHover(null);
       onSelect({ kind: 'node', id: nodeId });
       dragRef.current = { type: 'node', id: nodeId, moved: false };
       capture();
@@ -605,8 +639,25 @@ export function CanvasView({
     const elId = hitElement(pt.x, pt.y);
     if (elId !== null) {
       onSelect({ kind: 'element', id: elId });
+      if (isTouch) {
+        const x = projectOnElement(elId, wx, wy);
+        if (x !== null) {
+          const qx = Math.round(x * 100) / 100;
+          setHover({ element: elId, x: qx, sx: pt.x, sy: pt.y });
+          touchRef.current = {
+            pointerId: event.pointerId,
+            element: elId,
+            x: qx,
+            startX: pt.x,
+            startY: pt.y,
+            moved: false,
+          };
+          capture();
+        }
+      }
       return;
     }
+    setHover(null);
     onSelect(null);
     dragRef.current = { type: 'pan', sx: pt.x, sy: pt.y, view };
     capture();
@@ -617,12 +668,61 @@ export function CanvasView({
     const [wx, wy] = toW(pt.x, pt.y);
     setCursor({ x: wx, y: wy });
 
+    if (event.pointerType === 'touch') {
+      activePointersRef.current.set(event.pointerId, pt);
+    }
+
+    const pinch = pinchRef.current;
+    if (pinch) {
+      const p1 = activePointersRef.current.get(pinch.pointerIds[0]);
+      const p2 = activePointersRef.current.get(pinch.pointerIds[1]);
+      if (p1 && p2) {
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (pinch.startDist > 1e-6 && dist > 1e-6) {
+          const zoom = clamp(pinch.startView.zoom * (dist / pinch.startDist), 4, 420);
+          const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+          const wx0 = pinch.startView.cx + (pinch.startMid.x - size.w / 2) / pinch.startView.zoom;
+          const wy0 = pinch.startView.cy - (pinch.startMid.y - size.h / 2) / pinch.startView.zoom;
+          setView({
+            zoom,
+            cx: wx0 - (mid.x - size.w / 2) / zoom,
+            cy: wy0 + (mid.y - size.h / 2) / zoom,
+          });
+        }
+        setHover(null);
+        return;
+      }
+    }
+
+    const touch = touchRef.current;
+    if (touch && touch.pointerId === event.pointerId) {
+      const dist = Math.hypot(pt.x - touch.startX, pt.y - touch.startY);
+      if (!touch.moved && dist > 8) {
+        touch.moved = true;
+        setHover(null);
+        dragRef.current = { type: 'pan', sx: touch.startX, sy: touch.startY, view };
+      }
+      if (!touch.moved) {
+        const x = projectOnElement(touch.element, wx, wy);
+        if (x !== null) {
+          const qx = Math.round(x * 100) / 100;
+          if (qx !== touch.x) {
+            touch.x = qx;
+            setHover({ element: touch.element, x: qx, sx: pt.x, sy: pt.y });
+          } else if (hover && (Math.abs(hover.sx - pt.x) > 1 || Math.abs(hover.sy - pt.y) > 1)) {
+            setHover({ ...hover, sx: pt.x, sy: pt.y });
+          }
+        }
+        return;
+      }
+    }
+
     if (draft) {
       setDraft({ ...draft, cursor: { x: wx, y: wy }, target: hitNode(pt.x, pt.y) });
     }
 
     const drag = dragRef.current;
-    if (!drag && tool === 'select') {
+    if (!drag && tool === 'select' && event.pointerType !== 'touch') {
       const elId = hitElement(pt.x, pt.y);
       if (elId === null) {
         if (hover !== null) setHover(null);
@@ -637,7 +737,7 @@ export function CanvasView({
           }
         }
       }
-    } else if (hover !== null) {
+    } else if (hover !== null && event.pointerType !== 'touch') {
       setHover(null);
     }
 
@@ -658,6 +758,26 @@ export function CanvasView({
   };
 
   const onPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (event.pointerType === 'touch') activePointersRef.current.delete(event.pointerId);
+    const pinch = pinchRef.current;
+    if (pinch && (pinch.pointerIds[0] === event.pointerId || pinch.pointerIds[1] === event.pointerId)) {
+      pinchRef.current = null;
+      activePointersRef.current.clear();
+      dragRef.current = null;
+      if (svgRef.current?.hasPointerCapture(event.pointerId)) {
+        svgRef.current.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+    const touch = touchRef.current;
+    if (touch && touch.pointerId === event.pointerId) {
+      touchRef.current = null;
+      dragRef.current = null;
+      if (svgRef.current?.hasPointerCapture(event.pointerId)) {
+        svgRef.current.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
     dragRef.current = null;
     if (svgRef.current?.hasPointerCapture(event.pointerId)) {
       svgRef.current.releasePointerCapture(event.pointerId);
@@ -665,6 +785,7 @@ export function CanvasView({
   };
 
   const zoomBy = (factor: number) => {
+    setHover(null);
     setView((current) => ({ ...current, zoom: clamp(current.zoom * factor, 4, 420) }));
   };
 
@@ -1426,7 +1547,9 @@ export function CanvasView({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => {
+        onPointerCancel={onPointerUp}
+        onPointerLeave={(event) => {
+          if (event.pointerType === 'touch') return;
           setCursor(null);
           setHover(null);
         }}

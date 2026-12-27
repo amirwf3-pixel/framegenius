@@ -516,6 +516,62 @@ await mobile.waitForTimeout(500);
 check('mobile example switch works', (await mobile.locator('.kpi-value').count()) === 4 && (await mobile.locator('.solver-pill.is-ok').count()) === 1);
 check('mobile has no page errors', mobileErrors.length === 0, mobileErrors.join(' | '));
 
+// 14 ─ touch interaction on mobile
+const touchContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+const touchPage = await touchContext.newPage();
+const touchErrors = [];
+touchPage.on('pageerror', (err) => touchErrors.push(String(err)));
+await touchPage.goto(baseUrl, { waitUntil: 'networkidle' });
+await touchPage.evaluate(() => document.fonts.ready);
+await touchPage.waitForTimeout(600);
+const touchMember = touchPage.locator('.member').nth(1);
+let touchBox = await touchMember.boundingBox();
+if (touchBox) {
+  await touchPage.touchscreen.tap(touchBox.x + touchBox.width / 2, touchBox.y + touchBox.height / 2);
+  await touchPage.waitForSelector('.hover-card', { timeout: 2000 });
+}
+const touchHoverText = (await touchPage.locator('.hover-card').count()) ? await touchPage.locator('.hover-card').innerText() : '';
+check('touch tap on a member shows x, M, V, N and displacement', touchHoverText.includes('x =') && touchHoverText.includes('M') && touchHoverText.includes('V') && touchHoverText.includes('N') && touchHoverText.includes('δ'), touchHoverText.replace(/\n/g, ' | '));
+await touchPage.waitForTimeout(350);
+check('touch hover stays visible after lifting the finger', (await touchPage.locator('.hover-card').count()) === 1);
+const touchClient = await touchContext.newCDPSession(touchPage);
+touchBox = await touchMember.boundingBox();
+if (touchBox) {
+  const sx = touchBox.x + touchBox.width / 2;
+  const sy = touchBox.y + touchBox.height / 2;
+  await touchClient.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sx, y: sy, id: 1 }] });
+  for (let i = 1; i <= 5; i += 1) {
+    await touchClient.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: sx + i * 12, y: sy + i * 6, id: 1 }] });
+    await touchPage.waitForTimeout(20);
+  }
+  await touchClient.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touchPage.waitForTimeout(250);
+}
+const touchAfterDrag = await touchMember.boundingBox();
+check('touch drag on a member pans the canvas and hides hover', Boolean(touchBox && touchAfterDrag) && Math.abs(touchAfterDrag.x - touchBox.x) > 20 && (await touchPage.locator('.hover-card').count()) === 0, `${touchBox?.x} -> ${touchAfterDrag?.x}`);
+const touchStage = await touchPage.locator('.stage').boundingBox();
+let pinchBefore = await touchMember.boundingBox();
+if (touchStage) {
+  const cx = touchStage.x + touchStage.width / 2;
+  const cy = touchStage.y + touchStage.height / 2;
+  await touchClient.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: cx - 30, y: cy, id: 1 }, { x: cx + 30, y: cy, id: 2 }] });
+  for (let i = 1; i <= 5; i += 1) {
+    await touchClient.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: cx - 30 - i * 10, y: cy, id: 1 }, { x: cx + 30 + i * 10, y: cy, id: 2 }] });
+    await touchPage.waitForTimeout(20);
+  }
+  await touchClient.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await touchPage.waitForTimeout(250);
+}
+const pinchAfter = await touchMember.boundingBox();
+check('pinch zoom changes the view and hides hover', Boolean(pinchBefore && pinchAfter) && pinchAfter.width > pinchBefore.width * 1.2 && (await touchPage.locator('.hover-card').count()) === 0, `${pinchBefore?.width} -> ${pinchAfter?.width}`);
+const zoomBefore = await touchMember.boundingBox();
+await touchPage.locator('.hud-zoom button[title="بزرگ‌نمایی"]').tap();
+await touchPage.waitForTimeout(250);
+const zoomAfter = await touchMember.boundingBox();
+check('touch zoom button works', Boolean(zoomBefore && zoomAfter) && zoomAfter.width > zoomBefore.width * 1.1, `${zoomBefore?.width} -> ${zoomAfter?.width}`);
+check('touch page has no page errors', touchErrors.length === 0, touchErrors.join(' | '));
+await touchContext.close();
+
 check('no console or page errors', errors.length === 0, errors.join(' | '));
 
 await browser.close();

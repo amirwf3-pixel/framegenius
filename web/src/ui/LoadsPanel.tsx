@@ -305,6 +305,9 @@ export function LoadsPanel({
             <span>ترکیب‌های پیش‌فرض</span>
           </button>
         </div>
+        <p className="note combo-note">
+          ساده‌شدهٔ جدول ۹-۷-۱ برای حالت‌های D، L، W و E؛ بارهای Lr، S و R پوشش داده نمی‌شوند.
+        </p>
       </section>
 
       <section className="group">

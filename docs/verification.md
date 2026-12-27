@@ -91,7 +91,7 @@
 | کارایی قاب ۹۰ و ۱۸۰ عضوی با ۳ حالت و ۵ ترکیب | `tests/test_performance.py` | `src/solver/performance.test.ts` |
 | عملیات مدل (بارها، حالت‌ها، ترکیب‌ها، پیش‌تنظیم‌ها، تکرار، پاک‌سازی JSON) | — | `src/model/modelUtils.test.ts` |
 | هم‌خوانی مثال‌های TS با فایل‌های JSON | — | `web/src/model/examples.test.ts` |
-| آزمون تعاملی مرورگر (۹۶ بررسی: مثال‌ها، ترسیم، بارها، خروجی‌ها، گزارش، موبایل، مدل بزرگ) | — | `web/scripts/smoke.mjs` |
+| آزمون تعاملی مرورگر (۱۰۲ بررسی: مثال‌ها، ترسیم، بارها، خروجی‌ها، گزارش، موبایل، لمس/زوم، مدل بزرگ) | — | `web/scripts/smoke.mjs` |
 
 ## کارایی
 
@@ -161,5 +161,5 @@ npm run build
 
 # آزمون تعاملی مرورگر (نیازمند Chrome و سرور preview)
 npm run preview
-node scripts/smoke.mjs   # ۹۶ بررسی
+node scripts/smoke.mjs   # ۱۰۲ بررسی
 ```
