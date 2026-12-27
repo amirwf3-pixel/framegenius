@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { clamp, fmt, fmtInt } from '../lib/format';
-import { formatFactor, loadCaseOf } from '../solver/analyze';
+import { formatFactor, loadCaseOf, memberDisplacementAt } from '../solver/analyze';
 import { deformedCurve } from '../solver/deformed';
-import type { AnalysisResult, Envelope, FDistributedLoad, FModel, FSupport } from '../solver/types';
+import { internalForcesFromLoads } from '../solver/stiffness';
+import type { AnalysisResult, Envelope, FDistributedLoad, FModel, FSupport, FullAnalysis, MemberResult } from '../solver/types';
 import {
   bbox,
   patchNode,
@@ -42,6 +43,8 @@ interface CanvasViewProps {
   tool: Tool;
   onToolChange: (tool: Tool) => void;
   diagram: DiagramState;
+  onDiagramChange: (diagram: DiagramState) => void;
+  full: FullAnalysis | null;
   defaults: MemberDefaults;
   onModelChange: (next: FModel, record: boolean) => void;
   fitKey: number;
@@ -73,6 +76,115 @@ const DIAGRAM_COLORS: Record<DiagramKind, string> = {
   shear: 'var(--shear)',
   axial: 'var(--axial)',
 };
+
+interface LabelCandidate {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  priority: number;
+  node?: number | null;
+}
+
+interface LabelSeed {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface DiagramLabel {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+}
+
+const LABEL_OFFSETS: Array<[number, number]> = [
+  [0, 0],
+  [0, -14],
+  [0, 14],
+  [-16, 0],
+  [16, 0],
+  [-16, -14],
+  [16, -14],
+  [-16, 14],
+  [16, 14],
+  [0, -28],
+  [0, 28],
+  [-30, 0],
+  [30, 0],
+  [-30, -14],
+  [30, -14],
+  [-30, 14],
+  [30, 14],
+];
+
+function placeDiagramLabels(
+  candidates: LabelCandidate[],
+  size: { w: number; h: number },
+  seeds: LabelSeed[],
+  maxLabels = 120,
+): DiagramLabel[] {
+  const placed = [...seeds];
+  const placedTexts: Array<{ x: number; y: number; text: string; node?: number | null }> = [];
+  const out: DiagramLabel[] = [];
+  const sorted = [...candidates].sort((a, b) => a.priority - b.priority);
+  for (const candidate of sorted) {
+    if (out.length >= maxLabels) break;
+    const w = candidate.text.length * 6.2 + 8;
+    const h = 14;
+    let chosen: { x: number; y: number } | null = null;
+    for (const [dx, dy] of LABEL_OFFSETS) {
+      const cx = clamp(candidate.x + dx, w / 2 + 4, size.w - w / 2 - 4);
+      const cy = clamp(candidate.y + dy, 10, size.h - 10);
+      if (
+        placedTexts.some(
+          (p) =>
+            p.text === candidate.text &&
+            ((candidate.node != null && p.node === candidate.node) || Math.hypot(p.x - cx, p.y - cy) < 18),
+        )
+      ) {
+        continue;
+      }
+      const box = { x: cx - w / 2, y: cy - 7, w, h };
+      const overlaps = placed.some(
+        (p) => !(box.x + box.w <= p.x || p.x + p.w <= box.x || box.y + box.h <= p.y || p.y + p.h <= box.y),
+      );
+      if (overlaps) continue;
+      chosen = { x: cx, y: cy };
+      break;
+    }
+    if (!chosen) continue;
+    placed.push({ x: chosen.x - w / 2, y: chosen.y - 7, w, h });
+    placedTexts.push({ x: chosen.x, y: chosen.y, text: candidate.text, node: candidate.node });
+    out.push({ x: chosen.x, y: chosen.y, text: candidate.text, color: candidate.color });
+  }
+  return out;
+}
+
+function localEndForces(member: MemberResult): number[] {
+  const c = Math.cos(member.angle);
+  const s = Math.sin(member.angle);
+  const f = member.nodeForces;
+  return [
+    c * f[0] + s * f[1],
+    -s * f[0] + c * f[1],
+    f[2],
+    c * f[3] + s * f[4],
+    -s * f[3] + c * f[4],
+    f[5],
+  ];
+}
+
+function criticalValue(max: number, min: number): number {
+  return Math.abs(min) > Math.abs(max) ? min : max;
+}
+
+function fmtRange(min: number, max: number, digits = 1): string {
+  if (Math.abs(max - min) < 1e-9) return fmt(max, digits);
+  return `${fmt(min, digits)} … ${fmt(max, digits)}`;
+}
 
 function niceStep(raw: number): number {
   const pow = 10 ** Math.floor(Math.log10(raw));
@@ -185,36 +297,36 @@ function SupportGlyph({ x, y, sup }: { x: number; y: number; sup: FSupport }) {
   if (sup.ux && sup.uy && sup.rz) {
     glyph = (
       <>
-        <line x1={-12} y1={6} x2={12} y2={6} strokeWidth={2} />
-        {hatches(6, 0, 6, 24)}
+        <line x1={-13} y1={0} x2={13} y2={0} strokeWidth={2.4} />
+        {hatches(7, 0, 0, 26)}
       </>
     );
   } else if (sup.ux && sup.uy) {
     glyph = (
       <>
-        <path d="M 0 5 L -9 18 L 9 18 Z" fill="var(--panel)" />
-        <line x1={-14} y1={18} x2={14} y2={18} strokeWidth={1.6} />
-        {hatches(6, 0, 18, 28)}
+        <path d="M 0 0 L -9 13 L 9 13 Z" fill="var(--panel)" />
+        <line x1={-14} y1={13} x2={14} y2={13} strokeWidth={1.6} />
+        {hatches(6, 0, 13, 28)}
       </>
     );
   } else if (!sup.ux && sup.uy) {
     glyph = (
       <>
-        <path d="M 0 5 L -9 16 L 9 16 Z" fill="var(--panel)" />
-        <circle cx={-5} cy={20.5} r={3.2} fill="var(--panel)" />
-        <circle cx={5} cy={20.5} r={3.2} fill="var(--panel)" />
-        <line x1={-14} y1={25} x2={14} y2={25} strokeWidth={1.6} />
-        {hatches(6, 0, 25, 28)}
+        <path d="M 0 0 L -9 11 L 9 11 Z" fill="var(--panel)" />
+        <circle cx={-5} cy={15.5} r={3.2} fill="var(--panel)" />
+        <circle cx={5} cy={15.5} r={3.2} fill="var(--panel)" />
+        <line x1={-14} y1={20} x2={14} y2={20} strokeWidth={1.6} />
+        {hatches(6, 0, 20, 28)}
       </>
     );
   } else if (sup.ux && !sup.uy) {
     glyph = (
       <>
-        <path d="M -5 0 L -18 -9 L -18 9 Z" fill="var(--panel)" />
-        <circle cx={-22.5} cy={-5} r={3.2} fill="var(--panel)" />
-        <circle cx={-22.5} cy={5} r={3.2} fill="var(--panel)" />
-        <line x1={-27} y1={-14} x2={-27} y2={14} strokeWidth={1.6} />
-        {hatches(6, -27, 0, 28, true)}
+        <path d="M 0 0 L -13 -9 L -13 9 Z" fill="var(--panel)" />
+        <circle cx={-17.5} cy={-5} r={3.2} fill="var(--panel)" />
+        <circle cx={-17.5} cy={5} r={3.2} fill="var(--panel)" />
+        <line x1={-22} y1={-14} x2={-22} y2={14} strokeWidth={1.6} />
+        {hatches(6, -22, 0, 28, true)}
       </>
     );
   } else {
@@ -226,8 +338,9 @@ function SupportGlyph({ x, y, sup }: { x: number; y: number; sup: FSupport }) {
   const settleRz = sup.settle_rz ?? 0;
   const hasSettle = Math.abs(settleUx) > 1e-12 || Math.abs(settleUy) > 1e-12 || Math.abs(settleRz) > 1e-12;
 
+  const fixed = sup.ux && sup.uy && sup.rz;
   return (
-    <g className="support">
+    <g className={`support ${fixed ? 'support-fixed' : ''}`}>
       <g transform={`translate(${x} ${y}) rotate(${-angle})`}>{glyph}</g>
       {Math.abs(angle) > 1e-9 ? (
         <g transform={`translate(${x} ${y})`}>
@@ -281,6 +394,8 @@ export function CanvasView({
   tool,
   onToolChange,
   diagram,
+  onDiagramChange,
+  full,
   defaults,
   onModelChange,
   fitKey,
@@ -295,8 +410,13 @@ export function CanvasView({
   const [view, setView] = useState<View>({ cx: 3, cy: 2, zoom: 70 });
   const [cursor, setCursor] = useState<P | null>(null);
   const [draft, setDraft] = useState<{ from: number; cursor: P; target: number | null } | null>(null);
+  const [hover, setHover] = useState<{ element: number; x: number; sx: number; sy: number } | null>(null);
   const dragRef = useRef<Drag>(null);
   const didInitialFit = useRef(false);
+
+  const elementsById = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model.elements]);
+  const nodesById = useMemo(() => new Map(model.nodes.map((n) => [n.id, n])), [model.nodes]);
+  const supportsByNode = useMemo(() => new Map(model.supports.map((s) => [s.node, s])), [model.supports]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -312,11 +432,11 @@ export function CanvasView({
   const fit = useCallback(() => {
     const box = bbox(model);
     if (!box || size.w < 50 || size.h < 50) return;
-    const padX = 92;
-    const padY = 104;
+    const padX = diagram.loads ? 108 : 96;
+    const padY = diagram.loads ? 116 : 104;
     const zoom = clamp(Math.min((size.w - 2 * padX) / box.width, (size.h - 2 * padY) / box.height), 10, 160);
     setView({ cx: box.cx, cy: box.cy, zoom });
-  }, [model, size.w, size.h]);
+  }, [diagram.loads, model, size.w, size.h]);
 
   useEffect(() => {
     fit();
@@ -363,14 +483,20 @@ export function CanvasView({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const toS = (x: number, y: number): P => ({
-    x: size.w / 2 + (x - view.cx) * view.zoom,
-    y: size.h / 2 - (y - view.cy) * view.zoom,
-  });
-  const toW = (sx: number, sy: number): [number, number] => [
-    view.cx + (sx - size.w / 2) / view.zoom,
-    view.cy - (sy - size.h / 2) / view.zoom,
-  ];
+  const toS = useCallback(
+    (x: number, y: number): P => ({
+      x: size.w / 2 + (x - view.cx) * view.zoom,
+      y: size.h / 2 - (y - view.cy) * view.zoom,
+    }),
+    [size.w, size.h, view],
+  );
+  const toW = useCallback(
+    (sx: number, sy: number): [number, number] => [
+      view.cx + (sx - size.w / 2) / view.zoom,
+      view.cy - (sy - size.h / 2) / view.zoom,
+    ],
+    [size.w, size.h, view],
+  );
 
   const hitNode = (sx: number, sy: number): number | null => {
     let best: number | null = null;
@@ -390,8 +516,8 @@ export function CanvasView({
     let best: number | null = null;
     let bestDist = clamp(view.zoom * 0.07, 8, 14);
     for (const el of model.elements) {
-      const a = model.nodes.find((n) => n.id === el.i);
-      const b = model.nodes.find((n) => n.id === el.j);
+      const a = nodesById.get(el.i);
+      const b = nodesById.get(el.j);
       if (!a || !b) continue;
       const pa = toS(a.x, a.y);
       const pb = toS(b.x, b.y);
@@ -402,6 +528,20 @@ export function CanvasView({
       }
     }
     return best;
+  };
+
+  const projectOnElement = (elementId: number, wx: number, wy: number): number | null => {
+    const el = elementsById.get(elementId);
+    if (!el) return null;
+    const a = nodesById.get(el.i);
+    const b = nodesById.get(el.j);
+    if (!a || !b) return null;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    if (len2 < 1e-12) return null;
+    const t = clamp(((wx - a.x) * dx + (wy - a.y) * dy) / len2, 0, 1);
+    return t * Math.hypot(dx, dy);
   };
 
   const pointFromEvent = (event: ReactPointerEvent<SVGSVGElement>): P => {
@@ -482,6 +622,25 @@ export function CanvasView({
     }
 
     const drag = dragRef.current;
+    if (!drag && tool === 'select') {
+      const elId = hitElement(pt.x, pt.y);
+      if (elId === null) {
+        if (hover !== null) setHover(null);
+      } else {
+        const x = projectOnElement(elId, wx, wy);
+        if (x !== null) {
+          const qx = Math.round(x * 100) / 100;
+          if (!hover || hover.element !== elId || hover.x !== qx) {
+            setHover({ element: elId, x: qx, sx: pt.x, sy: pt.y });
+          } else if (Math.abs(hover.sx - pt.x) > 1 || Math.abs(hover.sy - pt.y) > 1) {
+            setHover({ ...hover, sx: pt.x, sy: pt.y });
+          }
+        }
+      }
+    } else if (hover !== null) {
+      setHover(null);
+    }
+
     if (!drag) return;
     if (drag.type === 'pan') {
       const dx = (pt.x - drag.sx) / drag.view.zoom;
@@ -510,10 +669,6 @@ export function CanvasView({
   };
 
   // ───────────────────────────── drawing ─────────────────────────────
-  const elementsById = new Map(model.elements.map((e) => [e.id, e]));
-  const nodesById = new Map(model.nodes.map((n) => [n.id, n]));
-  const supportsByNode = new Map(model.supports.map((s) => [s.node, s]));
-
   const grid = (() => {
     const [xMin, yMax] = toW(0, 0);
     const [xMax, yMin] = toW(size.w, size.h);
@@ -558,37 +713,59 @@ export function CanvasView({
     );
   })();
 
-  // diagrams
-  const showEnvelope = envelope !== null && viewSource === 'envelope';
-  const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
-  if (showEnvelope && envelope) {
-    for (const kind of ['moment', 'shear', 'axial'] as const) {
-      if (!diagram[kind]) continue;
-      let maxAbs = 0;
-      for (const em of envelope.members) {
-        for (const s of em.stations) {
-          maxAbs = Math.max(
-            maxAbs,
-            Math.abs(kind === 'moment' ? s.momentMax : kind === 'shear' ? s.shearMax : s.axialMax),
-            Math.abs(kind === 'moment' ? s.momentMin : kind === 'shear' ? s.shearMin : s.axialMin),
-          );
-        }
-      }
-      if (maxAbs > 1e-9) activeDiagrams.push({ kind, max: maxAbs });
+  const labelSeeds = useMemo<LabelSeed[]>(() => {
+    const seeds: LabelSeed[] = [];
+    for (const n of model.nodes) {
+      const p = toS(n.x, n.y);
+      seeds.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
     }
-  } else if (result) {
-    if (diagram.moment && result.maxMoment > 1e-9) activeDiagrams.push({ kind: 'moment', max: result.maxMoment });
-    if (diagram.shear && result.maxShear > 1e-9) activeDiagrams.push({ kind: 'shear', max: result.maxShear });
-    if (diagram.axial && result.maxAxial > 1e-9) activeDiagrams.push({ kind: 'axial', max: result.maxAxial });
-  }
-  const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
-  const diagramGap = 26;
+    for (const el of model.elements) {
+      const a = nodesById.get(el.i);
+      const b = nodesById.get(el.j);
+      if (!a || !b) continue;
+      const pa = toS(a.x, a.y);
+      const pb = toS(b.x, b.y);
+      const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+      const ux = (pb.x - pa.x) / len;
+      const uy = (pb.y - pa.y) / len;
+      const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+      const lp = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
+      seeds.push({ x: lp.x - 12, y: lp.y - 10, w: 24, h: 18 });
+    }
+    return seeds;
+  }, [model.nodes, model.elements, nodesById, toS]);
 
-  const diagramNodes = (() => {
+  const diagramNodes = useMemo(() => {
+    const showEnvelope = envelope !== null && viewSource === 'envelope';
+    const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
+    if (showEnvelope && envelope) {
+      for (const kind of ['moment', 'shear', 'axial'] as const) {
+        if (!diagram[kind]) continue;
+        let maxAbs = 0;
+        for (const em of envelope.members) {
+          for (const s of em.stations) {
+            maxAbs = Math.max(
+              maxAbs,
+              Math.abs(kind === 'moment' ? s.momentMax : kind === 'shear' ? s.shearMax : s.axialMax),
+              Math.abs(kind === 'moment' ? s.momentMin : kind === 'shear' ? s.shearMin : s.axialMin),
+            );
+          }
+        }
+        if (maxAbs > 1e-9) activeDiagrams.push({ kind, max: maxAbs });
+      }
+    } else if (result) {
+      if (diagram.moment && result.maxMoment > 1e-9) activeDiagrams.push({ kind: 'moment', max: result.maxMoment });
+      if (diagram.shear && result.maxShear > 1e-9) activeDiagrams.push({ kind: 'shear', max: result.maxShear });
+      if (diagram.axial && result.maxAxial > 1e-9) activeDiagrams.push({ kind: 'axial', max: result.maxAxial });
+    }
+    const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
+    const diagramGap = 26;
+
     if (showEnvelope && envelope) {
       return activeDiagrams.map((d, di) => {
         const base = di * (ampMax + diagramGap);
         const paths: React.ReactNode[] = [];
+        const candidates: LabelCandidate[] = [];
         for (const em of envelope.members) {
           const el = elementsById.get(em.element);
           if (!el) continue;
@@ -599,34 +776,38 @@ export function CanvasView({
           const pb = toS(b.x, b.y);
           const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
           const perp = { x: -(pb.y - pa.y) / len, y: (pb.x - pa.x) / len };
+          const dir = { x: (pb.x - pa.x) / len, y: (pb.y - pa.y) / len };
           const maxPts: P[] = [];
           const minPts: P[] = [];
-          let peak = 0;
-          let peakX = 0;
-          let spanPeak = 0;
-          let spanX = 0;
+          const maxVals: number[] = [];
+          const minVals: number[] = [];
+          let peakVal = 0;
+          let peakIdx = 0;
+          let peakWhich: 'max' | 'min' = 'max';
+          let spanVal = 0;
+          let spanIdx = 0;
           for (const s of em.stations) {
             const t = s.x / em.length;
             const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
             const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
             const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
             const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
+            maxVals.push(vmax);
+            minVals.push(vmin);
             maxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
             minPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
-            if (Math.abs(vmax) > Math.abs(peak)) {
-              peak = vmax;
-              peakX = s.x;
+            const crit = criticalValue(vmax, vmin);
+            if (Math.abs(crit) > Math.abs(peakVal)) {
+              peakVal = crit;
+              peakIdx = maxVals.length - 1;
+              peakWhich = Math.abs(vmin) > Math.abs(vmax) ? 'min' : 'max';
             }
-            if (Math.abs(vmin) > Math.abs(peak)) {
-              peak = vmin;
-              peakX = s.x;
-            }
-            if (d.kind === 'moment' && s.momentMax > spanPeak) {
-              spanPeak = s.momentMax;
-              spanX = s.x;
+            if (d.kind === 'moment' && s.momentMax > spanVal) {
+              spanVal = s.momentMax;
+              spanIdx = maxVals.length - 1;
             }
           }
-          if (Math.abs(peak) < 1e-12) continue;
+          if (Math.abs(peakVal) < 1e-12) continue;
           const color = DIAGRAM_COLORS[d.kind];
           const poly = [
             ...maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`),
@@ -635,36 +816,72 @@ export function CanvasView({
           ].join(' ');
           const lineMax = maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
           const lineMin = minPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-          const t = peakX / em.length;
-          const lx = pa.x + (pb.x - pa.x) * t + perp.x * (base + (peak / d.max) * ampMax + 9);
-          const ly = pa.y + (pb.y - pa.y) * t + perp.y * (base + (peak / d.max) * ampMax + 9);
-          const showSpan = d.kind === 'moment' && spanPeak > 1e-9 && Math.abs(spanPeak - peak) > 1e-9;
-          const ts = spanX / em.length;
-          const lxs = pa.x + (pb.x - pa.x) * ts + perp.x * (base + (spanPeak / d.max) * ampMax + 9);
-          const lys = pa.y + (pb.y - pa.y) * ts + perp.y * (base + (spanPeak / d.max) * ampMax + 9);
           paths.push(
             <g key={`env-${d.kind}-${em.element}`}>
               <path d={poly} fill={color} fillOpacity={0.12} stroke="none" />
               <path d={lineMax} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
               <path d={lineMin} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" strokeDasharray="5 3" />
-              <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
-                {fmt(peak, 1)}
-              </text>
-              {showSpan ? (
-                <text x={lxs} y={lys} textAnchor="middle" className="diagram-label" fill={color}>
-                  {fmt(spanPeak, 1)}
-                </text>
-              ) : null}
             </g>,
           );
+          const addCandidate = (
+            idx: number,
+            which: 'max' | 'min',
+            value: number,
+            priority: number,
+            along: 'start' | 'end' | 'none',
+            node: number | null,
+          ) => {
+            if (Math.abs(value) < 1e-9) return;
+            const p = which === 'max' ? maxPts[idx] : minPts[idx];
+            const ord = base + (value / d.max) * ampMax;
+            const side = ord >= base ? 1 : -1;
+            const shift = along === 'start' ? -8 : along === 'end' ? 8 : 0;
+            candidates.push({
+              x: p.x + perp.x * side * 10 + dir.x * shift,
+              y: p.y + perp.y * side * 10 + dir.y * shift,
+              text: fmt(value, 1),
+              color,
+              priority,
+              node,
+            });
+          };
+          const last = maxVals.length - 1;
+          const firstCrit = criticalValue(maxVals[0], minVals[0]);
+          const firstWhich = Math.abs(minVals[0]) > Math.abs(maxVals[0]) ? 'min' : 'max';
+          const lastCrit = criticalValue(maxVals[last], minVals[last]);
+          const lastWhich = Math.abs(minVals[last]) > Math.abs(maxVals[last]) ? 'min' : 'max';
+          addCandidate(0, firstWhich, firstCrit, 0, 'start', el.i);
+          addCandidate(last, lastWhich, lastCrit, 0, 'end', el.j);
+          if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakWhich, peakVal, 1, 'none', null);
+          if (
+            d.kind === 'moment' &&
+            spanVal > 1e-9 &&
+            spanIdx !== 0 &&
+            spanIdx !== last &&
+            spanIdx !== peakIdx &&
+            Math.abs(spanVal - peakVal) > 1e-9
+          ) {
+            addCandidate(spanIdx, 'max', spanVal, 2, 'none', null);
+          }
         }
-        return <g key={d.kind}>{paths}</g>;
+        const labels = placeDiagramLabels(candidates, size, labelSeeds);
+        return (
+          <g key={d.kind}>
+            {paths}
+            {labels.map((l, i) => (
+              <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
+                {l.text}
+              </text>
+            ))}
+          </g>
+        );
       });
     }
     if (!result) return null;
     return activeDiagrams.map((d, di) => {
       const base = di * (ampMax + diagramGap);
       const paths: React.ReactNode[] = [];
+      const candidates: LabelCandidate[] = [];
       for (const member of result.members) {
         if (member.kind === 'truss' && d.kind !== 'axial') continue;
         const el = elementsById.get(member.element);
@@ -674,24 +891,28 @@ export function CanvasView({
         if (!a || !b) continue;
         const pa = toS(a.x, a.y);
         const pb = toS(b.x, b.y);
+        const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+        const dir = { x: (pb.x - pa.x) / len, y: (pb.y - pa.y) / len };
         const perp = { x: Math.sin(member.angle), y: Math.cos(member.angle) };
         const valueOf = (s: { axial: number; shear: number; moment: number }) =>
           d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
-        let peak = 0;
-        let peakStation = member.stations[0];
-        let spanPeak = 0;
-        let spanStation = member.stations[0];
-        for (const s of member.stations) {
-          if (Math.abs(valueOf(s)) > Math.abs(peak)) {
-            peak = valueOf(s);
-            peakStation = s;
+        let peakVal = 0;
+        let peakIdx = 0;
+        let spanVal = 0;
+        let spanIdx = 0;
+        for (let si = 0; si < member.stations.length; si += 1) {
+          const s = member.stations[si];
+          const value = valueOf(s);
+          if (Math.abs(value) > Math.abs(peakVal)) {
+            peakVal = value;
+            peakIdx = si;
           }
-          if (d.kind === 'moment' && s.moment > spanPeak) {
-            spanPeak = s.moment;
-            spanStation = s;
+          if (d.kind === 'moment' && s.moment > spanVal) {
+            spanVal = s.moment;
+            spanIdx = si;
           }
         }
-        if (Math.abs(peak) < 1e-12) continue;
+        if (Math.abs(peakVal) < 1e-12) continue;
         const pts = member.stations.map((s) => {
           const t = s.x / member.length;
           const ord = base + (valueOf(s) / d.max) * ampMax;
@@ -710,15 +931,6 @@ export function CanvasView({
         ].join(' ');
         const curve = [`M ${baseA.x} ${baseA.y}`, ...pts.map((p) => `L ${p.x} ${p.y}`), `L ${baseB.x} ${baseB.y}`].join(' ');
         const color = DIAGRAM_COLORS[d.kind];
-        const t = peakStation.x / member.length;
-        const ord = base + (peak / d.max) * ampMax;
-        const lx = pa.x + (pb.x - pa.x) * t + perp.x * (ord + 9);
-        const ly = pa.y + (pb.y - pa.y) * t + perp.y * (ord + 9);
-        const showSpan = d.kind === 'moment' && spanPeak > 1e-9 && Math.abs(spanPeak - peak) > 1e-9;
-        const ts = spanStation.x / member.length;
-        const ords = base + (spanPeak / d.max) * ampMax;
-        const sx = pa.x + (pb.x - pa.x) * ts + perp.x * (ords + 9);
-        const sy = pa.y + (pb.y - pa.y) * ts + perp.y * (ords + 9);
         paths.push(
           <g key={`${d.kind}-${member.element}`}>
             {base > 0 ? (
@@ -726,44 +938,88 @@ export function CanvasView({
             ) : null}
             <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
             <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
-            <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
-              {fmt(peak, 1)}
-            </text>
-            {showSpan ? (
-              <text x={sx} y={sy} textAnchor="middle" className="diagram-label" fill={color}>
-                {fmt(spanPeak, 1)}
-              </text>
-            ) : null}
           </g>,
         );
+        const addCandidate = (
+          idx: number,
+          value: number,
+          priority: number,
+          along: 'start' | 'end' | 'none',
+          node: number | null,
+        ) => {
+          if (Math.abs(value) < 1e-9) return;
+          const p = pts[idx];
+          const ord = base + (value / d.max) * ampMax;
+          const side = ord >= base ? 1 : -1;
+          const shift = along === 'start' ? -8 : along === 'end' ? 8 : 0;
+          candidates.push({
+            x: p.x + perp.x * side * 10 + dir.x * shift,
+            y: p.y + perp.y * side * 10 + dir.y * shift,
+            text: fmt(value, 1),
+            color,
+            priority,
+            node,
+          });
+        };
+        const last = member.stations.length - 1;
+        addCandidate(0, valueOf(member.stations[0]), 0, 'start', el.i);
+        addCandidate(last, valueOf(member.stations[last]), 0, 'end', el.j);
+        if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakVal, 1, 'none', null);
+        if (
+          d.kind === 'moment' &&
+          spanVal > 1e-9 &&
+          spanIdx !== 0 &&
+          spanIdx !== last &&
+          spanIdx !== peakIdx &&
+          Math.abs(spanVal - peakVal) > 1e-9
+        ) {
+          addCandidate(spanIdx, spanVal, 2, 'none', null);
+        }
       }
-      return <g key={d.kind}>{paths}</g>;
+      const labels = placeDiagramLabels(candidates, size, labelSeeds);
+      return (
+        <g key={d.kind}>
+          {paths}
+          {labels.map((l, i) => (
+            <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
+              {l.text}
+            </text>
+          ))}
+        </g>
+      );
     });
-  })();
+  }, [diagram, elementsById, envelope, labelSeeds, nodesById, result, size, toS, viewSource]);
 
   // deformed shape
   const maxDisp = result?.maxDisplacement ?? 0;
   const deformScale = maxDisp > 1e-12 ? 34 / view.zoom / maxDisp : 1;
-  const deformedNodes =
-    result && diagram.deformed && maxDisp > 1e-12
-      ? result.members.map((member) => {
-          const curve = deformedCurve(model, member, deformScale, 26);
-          if (curve.length < 2) return null;
-          const points = curve.map((p) => {
-            const s = toS(p.x, p.y);
-            return `${s.x.toFixed(2)},${s.y.toFixed(2)}`;
-          });
-          return <polyline key={`def-${member.element}`} points={points.join(' ')} className="deformed-line" />;
-        })
-      : null;
+  const deformedNodes = useMemo(
+    () =>
+      result && diagram.deformed && maxDisp > 1e-12
+        ? result.members.map((member) => {
+            const curve = deformedCurve(model, member, deformScale, 26);
+            if (curve.length < 2) return null;
+            const points = curve.map((p) => {
+              const s = toS(p.x, p.y);
+              return `${s.x.toFixed(2)},${s.y.toFixed(2)}`;
+            });
+            return <polyline key={`def-${member.element}`} points={points.join(' ')} className="deformed-line" />;
+          })
+        : null,
+    [deformScale, diagram.deformed, maxDisp, model, result, toS],
+  );
 
-  const supportNodes = model.nodes
-    .map((n) => ({ node: n, support: supportsByNode.get(n.id) }))
-    .filter((item): item is { node: typeof item.node; support: FSupport } => Boolean(item.support))
-    .map(({ node, support }) => {
-      const p = toS(node.x, node.y);
-      return <SupportGlyph key={`sup-${node.id}`} x={p.x} y={p.y} sup={support} />;
-    });
+  const supportNodes = useMemo(
+    () =>
+      model.nodes
+        .map((n) => ({ node: n, support: supportsByNode.get(n.id) }))
+        .filter((item): item is { node: typeof item.node; support: FSupport } => Boolean(item.support))
+        .map(({ node, support }) => {
+          const p = toS(node.x, node.y);
+          return <SupportGlyph key={`sup-${node.id}`} x={p.x} y={p.y} sup={support} />;
+        }),
+    [model.nodes, supportsByNode, toS],
+  );
 
   const factorOf = (loadCase: string | undefined): number => loadFactors[loadCase ?? 'D'] ?? 0;
 
@@ -822,14 +1078,16 @@ export function CanvasView({
           : `${fmt(mags[0], 1)}→${fmt(mags[1], 1)} kN/m`;
         const isLocal = dl.axes === 'local';
         const partial = a0 > 1e-9 || b0 < L - 1e-9;
+        const fullLabel = `${label}${isLocal ? ' · محلی' : ''}${partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}`;
+        const labelW = fullLabel.length * 6.2 + 8;
+        const lx = clamp(mid.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
+        const ly = clamp(mid.y - 8, 14, size.h - 8);
         return (
           <g key={`dist-${idx}`}>
             <path d={tailPath} fill="none" stroke="var(--load)" strokeWidth={1.7} />
             {arrows}
-            <text x={mid.x} y={mid.y - 8} textAnchor="middle" className="load-label">
-              {label}
-              {isLocal ? ' · محلی' : ''}
-              {partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}
+            <text x={lx} y={ly} textAnchor="middle" className="load-label">
+              {fullLabel}
             </text>
           </g>
         );
@@ -865,12 +1123,16 @@ export function CanvasView({
         const dir = { x: gx / mag, y: -gy / mag };
         const len = 44;
         const tail = { x: p.x - dir.x * len, y: p.y - dir.y * len };
+        const label = `${fmt(mag, 1)} kN`;
+        const labelW = label.length * 6.2 + 8;
+        const lx = clamp(tail.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
+        const ly = clamp(tail.y - 6, 14, size.h - 8);
         return (
           <g key={`pl-${idx}`}>
             <Arrow x1={tail.x} y1={tail.y} x2={p.x} y2={p.y} head={8} width={1.7} />
             <circle cx={p.x} cy={p.y} r={3} className="point-load-dot" />
-            <text x={tail.x} y={tail.y - 6} textAnchor="middle" className="load-label">
-              {fmt(mag, 1)} kN
+            <text x={lx} y={ly} textAnchor="middle" className="load-label">
+              {label}
             </text>
           </g>
         );
@@ -888,30 +1150,48 @@ export function CanvasView({
         const mz = alpha * load.mz;
         const p = toS(node.x, node.y);
         const items: React.ReactNode[] = [];
-        const length = 42;
+        const margin = 8;
         if (Math.abs(fx) > 1e-9) {
           const sign = Math.sign(fx);
+          const avail = sign > 0 ? p.x - margin : size.w - margin - p.x;
+          const length = clamp(avail - 8, 10, 42);
+          const label = `${fmt(Math.abs(fx), 1)} kN`;
+          const labelW = label.length * 6.2 + 8;
+          const lx = clamp(p.x - sign * (length + 8), labelW / 2 + 4, size.w - labelW / 2 - 4);
+          const ly = clamp(p.y - 8, 14, size.h - 8);
           items.push(
             <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
-            <text key="fx-l" x={p.x - sign * (length + 6)} y={p.y - 6} textAnchor="middle" className="load-label">
-              {fmt(Math.abs(fx), 1)} kN
+            <text key="fx-l" x={lx} y={ly} textAnchor="middle" className="load-label">
+              {label}
             </text>,
           );
         }
         if (Math.abs(fy) > 1e-9) {
           const sign = Math.sign(fy);
+          const avail = sign > 0 ? size.h - margin - p.y : p.y - margin;
+          const length = clamp(avail - 8, 10, 42);
+          const label = `${fmt(Math.abs(fy), 1)} kN`;
+          const labelW = label.length * 6.2 + 8;
+          const preferRight = p.x + 8 + labelW <= size.w - 4;
+          const lx = preferRight ? p.x + 8 : clamp(p.x - 8, labelW + 4, size.w - 4);
+          const ly = clamp(p.y + sign * (length + 8), 14, size.h - 8);
           items.push(
             <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
-            <text key="fy-l" x={p.x + 8} y={p.y + sign * (length + 4)} textAnchor="start" className="load-label">
-              {fmt(Math.abs(fy), 1)} kN
+            <text key="fy-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
+              {label}
             </text>,
           );
         }
         if (Math.abs(mz) > 1e-9) {
+          const label = `${fmt(Math.abs(mz), 1)} kN·m`;
+          const labelW = label.length * 6.2 + 8;
+          const preferRight = p.x + 22 + labelW <= size.w - 4;
+          const lx = preferRight ? p.x + 22 : clamp(p.x - 22, labelW + 4, size.w - 4);
+          const ly = clamp(p.y + 22, 14, size.h - 8);
           items.push(
             <MomentArrow key="mz" x={p.x} y={p.y} value={mz} />,
-            <text key="mz-l" x={p.x + 22} y={p.y + 22} textAnchor="start" className="load-label">
-              {fmt(Math.abs(mz), 1)} kN·m
+            <text key="mz-l" x={lx} y={ly} textAnchor={preferRight ? 'start' : 'end'} className="load-label">
+              {label}
             </text>,
           );
         }
@@ -919,66 +1199,152 @@ export function CanvasView({
       })
     : null;
 
-  const memberNodes = model.elements.map((el) => {
-    const a = nodesById.get(el.i);
-    const b = nodesById.get(el.j);
-    if (!a || !b) return null;
-    const pa = toS(a.x, a.y);
-    const pb = toS(b.x, b.y);
-    const selected = selection?.kind === 'element' && selection.id === el.id;
-    const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-    const ux = (pb.x - pa.x) / len;
-    const uy = (pb.y - pa.y) / len;
-    const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-    const labelPos = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
-    const hingeSize = 4.5;
-    const hinges: React.ReactNode[] = [];
-    if (el.type === 'frame' && el.hinge_i) {
-      hinges.push(<circle key="hi" cx={pa.x + ux * 10} cy={pa.y + uy * 10} r={hingeSize} className="hinge" />);
-    }
-    if (el.type === 'frame' && el.hinge_j) {
-      hinges.push(<circle key="hj" cx={pb.x - ux * 10} cy={pb.y - uy * 10} r={hingeSize} className="hinge" />);
-    }
-    return (
-      <g key={`el-${el.id}`} pointerEvents="none">
-        {selected ? <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} className="member-halo" /> : null}
-        <line
-          x1={pa.x}
-          y1={pa.y}
-          x2={pb.x}
-          y2={pb.y}
-          className={`member ${el.type === 'truss' ? 'member-truss' : ''} ${selected ? 'is-selected' : ''}`}
-        />
-        {hinges}
-        <g transform={`translate(${labelPos.x} ${labelPos.y})`}>
-          <rect x={-10} y={-8} width={20} height={15} rx={5} className={`member-tag ${selected ? 'is-selected' : ''}`} />
-          <text x={0} y={3.5} textAnchor="middle" className="member-tag-text">
-            {fmtInt(el.id)}
-          </text>
-        </g>
-      </g>
-    );
-  });
+  const memberNodes = useMemo(
+    () =>
+      model.elements.map((el) => {
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) return null;
+        const pa = toS(a.x, a.y);
+        const pb = toS(b.x, b.y);
+        const selected = selection?.kind === 'element' && selection.id === el.id;
+        const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+        const ux = (pb.x - pa.x) / len;
+        const uy = (pb.y - pa.y) / len;
+        const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+        const labelPos = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
+        const hingeSize = 4.5;
+        const hinges: React.ReactNode[] = [];
+        if (el.type === 'frame' && el.hinge_i) {
+          hinges.push(<circle key="hi" cx={pa.x + ux * 10} cy={pa.y + uy * 10} r={hingeSize} className="hinge" />);
+        }
+        if (el.type === 'frame' && el.hinge_j) {
+          hinges.push(<circle key="hj" cx={pb.x - ux * 10} cy={pb.y - uy * 10} r={hingeSize} className="hinge" />);
+        }
+        return (
+          <g key={`el-${el.id}`} pointerEvents="none">
+            {selected ? <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} className="member-halo" /> : null}
+            <line
+              x1={pa.x}
+              y1={pa.y}
+              x2={pb.x}
+              y2={pb.y}
+              className={`member ${el.type === 'truss' ? 'member-truss' : ''} ${selected ? 'is-selected' : ''}`}
+            />
+            {hinges}
+            <g transform={`translate(${labelPos.x} ${labelPos.y})`}>
+              <rect x={-10} y={-8} width={20} height={15} rx={5} className={`member-tag ${selected ? 'is-selected' : ''}`} />
+              <text x={0} y={3.5} textAnchor="middle" className="member-tag-text">
+                {fmtInt(el.id)}
+              </text>
+            </g>
+          </g>
+        );
+      }),
+    [model.elements, nodesById, selection, toS],
+  );
 
-  const nodeMarks = model.nodes.map((n) => {
-    const p = toS(n.x, n.y);
-    const selected = selection?.kind === 'node' && selection.id === n.id;
-    const hovered = draft?.target === n.id;
-    return (
-      <g key={`node-${n.id}`} pointerEvents="none">
-        {selected ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
-        <circle
-          cx={p.x}
-          cy={p.y}
-          r={selected ? 5.4 : 4.4}
-          className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
-        />
-        <text x={p.x + 9} y={p.y - 9} className="node-label">
-          {fmtInt(n.id)}
-        </text>
-      </g>
-    );
-  });
+  const nodeMarks = useMemo(
+    () =>
+      model.nodes.map((n) => {
+        const p = toS(n.x, n.y);
+        const selected = selection?.kind === 'node' && selection.id === n.id;
+        const hovered = draft?.target === n.id;
+        const supported = supportsByNode.has(n.id);
+        return (
+          <g key={`node-${n.id}`} pointerEvents="none">
+            {selected || hovered ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
+            {!supported ? (
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={selected ? 5.4 : 4.4}
+                className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
+              />
+            ) : null}
+            <text x={p.x + 9} y={p.y - 9} className="node-label">
+              {fmtInt(n.id)}
+            </text>
+          </g>
+        );
+      }),
+    [draft?.target, model.nodes, selection, supportsByNode, toS],
+  );
+
+  const hoverInfo = useMemo(() => {
+    if (!hover) return null;
+    const el = elementsById.get(hover.element);
+    if (!el) return null;
+    if (result) {
+      const member = result.members.find((m) => m.element === hover.element);
+      if (!member) return null;
+      const [axial, shear, moment] = internalForcesFromLoads(localEndForces(member), member.loads, hover.x);
+      const disp = memberDisplacementAt(member, el, hover.x);
+      return { kind: 'case' as const, element: hover.element, x: hover.x, moment, shear, axial, disp };
+    }
+    if (envelope && full) {
+      const sources = full.combinations.length > 0 ? full.combinations : full.cases;
+      let momentMin = Infinity;
+      let momentMax = -Infinity;
+      let shearMin = Infinity;
+      let shearMax = -Infinity;
+      let axialMin = Infinity;
+      let axialMax = -Infinity;
+      let disp = 0;
+      let found = false;
+      for (const cr of sources) {
+        const member = cr.result.members.find((m) => m.element === hover.element);
+        if (!member) continue;
+        const [axial, shear, moment] = internalForcesFromLoads(localEndForces(member), member.loads, hover.x);
+        momentMin = Math.min(momentMin, moment);
+        momentMax = Math.max(momentMax, moment);
+        shearMin = Math.min(shearMin, shear);
+        shearMax = Math.max(shearMax, shear);
+        axialMin = Math.min(axialMin, axial);
+        axialMax = Math.max(axialMax, axial);
+        disp = Math.max(disp, memberDisplacementAt(member, el, hover.x));
+        found = true;
+      }
+      if (found) {
+        return {
+          kind: 'envelope' as const,
+          element: hover.element,
+          x: hover.x,
+          momentMin,
+          momentMax,
+          shearMin,
+          shearMax,
+          axialMin,
+          axialMax,
+          disp,
+        };
+      }
+    }
+    return null;
+  }, [elementsById, envelope, full, hover, result]);
+
+  const hoverMarker = hover
+    ? (() => {
+        const el = elementsById.get(hover.element);
+        if (!el) return null;
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) return null;
+        const pa = toS(a.x, a.y);
+        const pb = toS(b.x, b.y);
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        if (length < 1e-12) return null;
+        const t = clamp(hover.x / length, 0, 1);
+        const px = pa.x + (pb.x - pa.x) * t;
+        const py = pa.y + (pb.y - pa.y) * t;
+        return (
+          <g>
+            <line x1={pa.x} y1={pa.y} x2={pb.x} y2={pb.y} className="member-hover-line" />
+            <circle cx={px} cy={py} r={4.2} className="hover-point" />
+          </g>
+        );
+      })()
+    : null;
 
   const draftLine = draft
     ? (() => {
@@ -1020,6 +1386,34 @@ export function CanvasView({
     ...(hasEnvelope ? [{ value: 'envelope', label: 'پوش (max/min)' }] : []),
   ];
   const activeSource = sources.find((s) => s.name === viewSource);
+  const hoverAxialTag = hoverInfo
+    ? hoverInfo.kind === 'case'
+      ? hoverInfo.axial < 0
+        ? 'فشاری'
+        : hoverInfo.axial > 0
+          ? 'کششی'
+          : 'صفر'
+      : hoverInfo.axialMax < 0
+        ? 'فشاری'
+        : hoverInfo.axialMin > 0
+          ? 'کششی'
+          : 'فشاری/کششی'
+    : '';
+  const hoverMomentText = hoverInfo
+    ? hoverInfo.kind === 'case'
+      ? `${fmt(hoverInfo.moment, 1)} kN·m`
+      : `${fmtRange(hoverInfo.momentMin, hoverInfo.momentMax, 1)} kN·m`
+    : '';
+  const hoverShearText = hoverInfo
+    ? hoverInfo.kind === 'case'
+      ? `${fmt(hoverInfo.shear, 1)} kN`
+      : `${fmtRange(hoverInfo.shearMin, hoverInfo.shearMax, 1)} kN`
+    : '';
+  const hoverAxialText = hoverInfo
+    ? hoverInfo.kind === 'case'
+      ? `${fmt(hoverInfo.axial, 1)} kN`
+      : `${fmtRange(hoverInfo.axialMin, hoverInfo.axialMax, 1)} kN`
+    : '';
 
   return (
     <div className="stage" ref={containerRef}>
@@ -1032,17 +1426,21 @@ export function CanvasView({
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerLeave={() => setCursor(null)}
+        onPointerLeave={() => {
+          setCursor(null);
+          setHover(null);
+        }}
         style={{ cursor: tool === 'select' ? (dragRef.current?.type === 'pan' ? 'grabbing' : 'default') : 'crosshair' }}
       >
         {grid}
         {diagramNodes}
         {deformedNodes}
-        {supportNodes}
         {memberNodes}
+        {supportNodes}
         {distributedLoadNodes}
         {pointLoadNodes}
         {nodalLoadNodes}
+        {hoverMarker}
         {nodeMarks}
         {draftLine}
       </svg>
@@ -1085,6 +1483,32 @@ export function CanvasView({
         ))}
       </div>
 
+      <div className="hud hud-diagrams" role="toolbar" aria-label="نمایش نمودارها">
+        {(
+          [
+            ['moment', 'M', 'لنگر خمشی M', 'var(--moment)', 'لنگر خمشی'],
+            ['shear', 'V', 'برش V', 'var(--shear)', 'نیروی برشی'],
+            ['axial', 'N', 'محوری N', 'var(--axial)', 'نیروی محوری'],
+            ['deformed', 'δ', 'تغییرشکل', 'var(--deformed)', 'شکل تغییرشکل‌یافته'],
+            ['loads', 'بار', 'بارها', 'var(--load)', 'بارها'],
+          ] as const
+        ).map(([key, label, aria, tone, title]) => (
+          <button
+            key={key}
+            type="button"
+            title={title}
+            aria-label={aria}
+            aria-pressed={diagram[key]}
+            className={`diagram-btn ${diagram[key] ? 'is-active' : ''}`}
+            style={{ '--diagram-tone': tone } as React.CSSProperties}
+            onClick={() => onDiagramChange({ ...diagram, [key]: !diagram[key] })}
+          >
+            <span className="diagram-dot" />
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="hud hud-zoom">
         <button type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onClick={() => zoomBy(1.25)}>
           <IconPlus size={16} />
@@ -1099,6 +1523,43 @@ export function CanvasView({
       </div>
 
       {cursorCoords}
+
+      {hoverInfo && hover ? (
+        <div
+          className="hover-card"
+          style={{
+            left: clamp(hover.sx + 14, 8, Math.max(8, size.w - 236)),
+            top: clamp(hover.sy + 14, 8, Math.max(8, size.h - 150)),
+          }}
+        >
+          <div className="hover-title">
+            <span>عضو {fmtInt(hoverInfo.element)}</span>
+            <span className="hover-x">x = {fmt(hoverInfo.x, 2)} m</span>
+          </div>
+          <div className="hover-row">
+            <span className="hover-key">M</span>
+            <span className="hover-val">{hoverMomentText}</span>
+          </div>
+          <div className="hover-row">
+            <span className="hover-key">V</span>
+            <span className="hover-val">{hoverShearText}</span>
+          </div>
+          <div className="hover-row">
+            <span className="hover-key">N</span>
+            <span className="hover-val">
+              {hoverAxialText}{' '}
+              <span className="hover-tag">{hoverAxialTag}</span>
+            </span>
+          </div>
+          <div className="hover-row">
+            <span className="hover-key">δ</span>
+            <span className="hover-val">
+              {fmt(hoverInfo.disp * 1000, 2)} mm
+              {hoverInfo.kind === 'envelope' ? ' (بیشینه)' : ''}
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       {diagram.deformed && result && maxDisp > 1e-12 ? (
         <div className="hud hud-note">

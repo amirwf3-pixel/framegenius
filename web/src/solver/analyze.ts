@@ -725,7 +725,7 @@ function nodeRange(
   return { max: bestMax ?? zero, min: bestMin ?? zero };
 }
 
-function memberDisplacementAt(member: MemberResult, el: FElement, x: number): number {
+export function memberDisplacementAt(member: MemberResult, el: FElement, x: number): number {
   const L = member.length;
   const xi = x / L;
   const [uI, vI, tI, uJ, vJ, tJ] = member.localDisplacements;

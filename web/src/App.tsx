@@ -582,6 +582,8 @@ export default function App() {
               tool={tool}
               onToolChange={setTool}
               diagram={diagram}
+              onDiagramChange={setDiagram}
+              full={full}
               defaults={defaults}
               onModelChange={updateModel}
               fitKey={fitKey}
@@ -624,8 +626,6 @@ export default function App() {
                   error={error}
                   viewSource={effectiveViewSource}
                   sources={sources}
-                  diagram={diagram}
-                  onDiagramChange={setDiagram}
                   onSelect={setSelection}
                   selection={selection}
                   onViewSourceChange={setViewSource}

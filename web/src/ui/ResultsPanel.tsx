@@ -2,8 +2,7 @@ import { useState } from 'react';
 import { fmt, fmtInt } from '../lib/format';
 import type { Selection } from '../model/modelUtils';
 import type { AnalysisResult, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
-import type { DiagramState, ViewSource } from './CanvasView';
-import { Toggle } from './fields';
+import type { ViewSource } from './CanvasView';
 import { IconAlert, IconCheck, IconEnvelope } from './Icons';
 import { TracePanel } from './TracePanel';
 
@@ -14,8 +13,6 @@ interface ResultsPanelProps {
   error: string | null;
   viewSource: string;
   sources: ViewSource[];
-  diagram: DiagramState;
-  onDiagramChange: (diagram: DiagramState) => void;
   onSelect: (selection: Selection) => void;
   selection: Selection;
   onViewSourceChange: (value: string) => void;
@@ -124,8 +121,6 @@ export function ResultsPanel({
   error,
   viewSource,
   sources,
-  diagram,
-  onDiagramChange,
   onSelect,
   selection,
   onViewSourceChange,
@@ -203,19 +198,6 @@ export function ResultsPanel({
           ) : null}
 
           <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} />
-
-          <section className="group">
-            <div className="group-head">
-              <h3>نمایش روی صفحه</h3>
-            </div>
-            <div className="chip-row">
-              <Toggle label="لنگر خمشی M" checked={diagram.moment} accent="var(--moment)" onChange={(v) => onDiagramChange({ ...diagram, moment: v })} />
-              <Toggle label="برش V" checked={diagram.shear} accent="var(--shear)" onChange={(v) => onDiagramChange({ ...diagram, shear: v })} />
-              <Toggle label="محوری N" checked={diagram.axial} accent="var(--axial)" onChange={(v) => onDiagramChange({ ...diagram, axial: v })} />
-              <Toggle label="تغییرشکل" checked={diagram.deformed} accent="var(--deformed)" onChange={(v) => onDiagramChange({ ...diagram, deformed: v })} />
-              <Toggle label="بارها" checked={diagram.loads} accent="var(--load)" onChange={(v) => onDiagramChange({ ...diagram, loads: v })} />
-            </div>
-          </section>
 
           <section className="group">
             <div className="group-head">

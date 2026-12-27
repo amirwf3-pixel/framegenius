@@ -45,10 +45,26 @@ async function shot(name) {
   console.log('  wrote', name);
 }
 
+async function hoverMember(index) {
+  const box = await page.locator('.member').nth(index).boundingBox();
+  if (!box) return;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.waitForSelector('.hover-card', { timeout: 2000 }).catch(() => {});
+  await settle(200);
+}
+
+async function clearHover() {
+  await page.mouse.move(5, 5);
+  await settle(150);
+}
+
 await page.goto(baseUrl, { waitUntil: 'networkidle' });
 await settle(600);
 await waitToastGone();
 await shot('workbench.png');
+await hoverMember(1);
+await shot('hover.png');
+await clearHover();
 
 await pickExample(/^تیر ساده /);
 await shot('beam.png');
@@ -57,6 +73,9 @@ await pickExample(/^خرپای وارن /);
 await page.getByRole('button', { name: /محوری N/ }).click();
 await settle();
 await shot('truss.png');
+await hoverMember(0);
+await shot('hover-truss.png');
+await clearHover();
 
 await pickExample(/^قاب دو طبقه /);
 await page.getByRole('button', { name: /لنگر خمشی M/ }).click();
@@ -64,7 +83,7 @@ await page.getByRole('button', { name: /برش V/ }).click();
 await settle();
 await shot('frame-shear.png');
 
-await pickExample(/^قاب پرتال /);
+await pickExample(/^قاب یک‌دهانه /);
 await page.getByRole('button', { name: /گزارش/ }).click();
 await page.waitForTimeout(500);
 await shot('report.png');
@@ -73,6 +92,9 @@ await page.waitForTimeout(300);
 
 await pickExample(/^حالت‌ها و ترکیب‌های بار /);
 await shot('envelope.png');
+await hoverMember(1);
+await shot('hover-envelope.png');
+await clearHover();
 await page.getByRole('tab', { name: 'بارها', exact: true }).click();
 await settle();
 await shot('loads.png');

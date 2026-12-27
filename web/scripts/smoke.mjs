@@ -63,6 +63,68 @@ const firstKpi = await page.locator('.kpi-value').first().innerText();
 check('max displacement is displayed in mm', firstKpi.includes('mm'), firstKpi);
 check('view selector shows the default case', (await page.locator('.view-select select').inputValue()) === 'D');
 check('workflow tabs are present', (await page.getByRole('tab', { name: 'مدل', exact: true }).count()) === 1 && (await page.getByRole('tab', { name: 'بارها', exact: true }).count()) === 1 && (await page.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
+check('diagram toolbar is on the canvas', (await page.locator('.hud-diagrams').isVisible()) && (await page.locator('.hud-diagrams .diagram-btn').count()) === 5);
+const palette = await page.evaluate(() => {
+  const s = getComputedStyle(document.documentElement);
+  return { load: s.getPropertyValue('--load').trim(), moment: s.getPropertyValue('--moment').trim() };
+});
+check('load and moment colors are distinct', palette.load.length > 0 && palette.moment.length > 0 && palette.load !== palette.moment, JSON.stringify(palette));
+const svgDir = await page.locator('.diagram-label').first().evaluate((el) => {
+  const s = getComputedStyle(el);
+  return { direction: s.direction, unicodeBidi: s.unicodeBidi };
+});
+check('SVG diagram labels are LTR isolated', svgDir.direction === 'ltr' && svgDir.unicodeBidi === 'isolate', JSON.stringify(svgDir));
+const loadDir = await page.locator('.load-label').first().evaluate((el) => {
+  const s = getComputedStyle(el);
+  return { direction: s.direction, unicodeBidi: s.unicodeBidi };
+});
+check('SVG load labels are LTR isolated', loadDir.direction === 'ltr' && loadDir.unicodeBidi === 'isolate', JSON.stringify(loadDir));
+check('fixed supports are drawn without hinge-like node dots', (await page.locator('.support-fixed').count()) === 2 && (await page.locator('.node-dot').count()) === 2);
+const refLabels = await page.locator('.diagram-label').allTextContents();
+check('column-base moments are labelled at both ends', refLabels.includes('−۱۴٫۲') && refLabels.includes('۵۷٫۹'), refLabels.join(' | '));
+const labelCheck = await page.evaluate(() => {
+  const boxes = [...document.querySelectorAll('.diagram-label')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent ?? '', x: r.left + 1, y: r.top + 1, w: Math.max(0, r.width - 2), h: Math.max(0, r.height - 2) };
+  });
+  let overlaps = 0;
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (!(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)) overlaps += 1;
+    }
+  }
+  let duplicates = 0;
+  for (let i = 0; i < boxes.length; i += 1) {
+    for (let j = i + 1; j < boxes.length; j += 1) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (a.text === b.text && Math.hypot(a.x + a.w / 2 - (b.x + b.w / 2), a.y + a.h / 2 - (b.y + b.h / 2)) < 18) duplicates += 1;
+    }
+  }
+  return { count: boxes.length, overlaps, duplicates };
+});
+check('diagram labels do not overlap or duplicate', labelCheck.overlaps === 0 && labelCheck.duplicates === 0, JSON.stringify(labelCheck));
+const loadBounds = await page.evaluate(() => {
+  const stage = document.querySelector('.stage')?.getBoundingClientRect();
+  if (!stage) return false;
+  return [...document.querySelectorAll('.load-label')].every((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left >= stage.left - 1 && r.right <= stage.right + 1 && r.top >= stage.top - 1 && r.bottom <= stage.bottom + 1;
+  });
+});
+check('load labels stay inside the canvas', loadBounds);
+const member2Box = await page.locator('.member').nth(1).boundingBox();
+if (member2Box) {
+  await page.mouse.move(member2Box.x + member2Box.width / 2, member2Box.y + member2Box.height / 2);
+  await page.waitForSelector('.hover-card', { timeout: 2000 });
+}
+const hoverText = (await page.locator('.hover-card').count()) ? await page.locator('.hover-card').innerText() : '';
+check('hover on a member shows x, M, V, N and displacement', hoverText.includes('عضو ۲') && hoverText.includes('x =') && hoverText.includes('M') && hoverText.includes('V') && hoverText.includes('N') && hoverText.includes('δ'), hoverText.replace(/\n/g, ' | '));
+await page.mouse.move(10, 10);
+await settle(120);
+check('hover card hides when leaving the member', (await page.locator('.hover-card').count()) === 0);
 
 // 2 ─ every bundled example loads and solves
 const exampleChecks = [
@@ -86,6 +148,16 @@ for (const [pattern, expected] of exampleChecks) {
 }
 
 // 3 ─ feature-specific visuals
+await pickExample(/^خرپای وارن /);
+const trussMemberBox = await page.locator('.member').first().boundingBox();
+if (trussMemberBox) {
+  await page.mouse.move(trussMemberBox.x + trussMemberBox.width / 2, trussMemberBox.y + trussMemberBox.height / 2);
+  await page.waitForSelector('.hover-card', { timeout: 2000 });
+}
+const trussHoverText = (await page.locator('.hover-card').count()) ? await page.locator('.hover-card').innerText() : '';
+check('truss hover shows axial force and displacement', trussHoverText.includes('N') && trussHoverText.includes('δ') && trussHoverText.includes('kN'), trussHoverText.replace(/\n/g, ' | '));
+await page.mouse.move(10, 10);
+await settle(100);
 await pickExample(/^بار متمرکز عضو /);
 check('member point load is drawn', (await page.locator('.point-load-dot').count()) === 1);
 await pickExample(/^بار ذوزنقه‌ای جزئی /);
@@ -101,6 +173,15 @@ await pickExample(/^حالت‌ها و ترکیب‌های بار /);
 check('combinations example opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
 check('source table lists 4 cases + 10 combinations', (await page.locator('.source-table tbody tr').count()) === 14);
 check('envelope banner is shown', (await page.locator('.status-banner.is-info').count()) === 1);
+const envMemberBox = await page.locator('.member').nth(1).boundingBox();
+if (envMemberBox) {
+  await page.mouse.move(envMemberBox.x + envMemberBox.width / 2, envMemberBox.y + envMemberBox.height / 2);
+  await page.waitForSelector('.hover-card', { timeout: 2000 });
+}
+const envHoverText = (await page.locator('.hover-card').count()) ? await page.locator('.hover-card').innerText() : '';
+check('envelope hover shows force ranges and max displacement', envHoverText.includes('…') && envHoverText.includes('بیشینه') && envHoverText.includes('M') && envHoverText.includes('δ'), envHoverText.replace(/\n/g, ' | '));
+await page.mouse.move(10, 10);
+await settle(100);
 await page.getByRole('tab', { name: 'پوش', exact: true }).click();
 await settle(200);
 check('envelope sub-tab lists governing sources', (await page.locator('.data-table tbody tr').count()) >= 3);
@@ -387,6 +468,17 @@ const largeStats = await stats();
 check('large 90-member model imports and solves', largeStats[0] === 55 && largeStats[1] === 90 && (await page.locator('.solver-pill.is-ok').count()) === 1, JSON.stringify(largeStats));
 check(`large model solves quickly (${elapsed} ms)`, elapsed < 5000, `${elapsed} ms`);
 check('large model opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
+const largeMemberBox = await page.locator('.member').nth(20).boundingBox();
+let largeHoverMs = -1;
+if (largeMemberBox) {
+  const hoverStart = Date.now();
+  await page.mouse.move(largeMemberBox.x + largeMemberBox.width / 2, largeMemberBox.y + largeMemberBox.height / 2);
+  await page.waitForSelector('.hover-card', { timeout: 3000 });
+  largeHoverMs = Date.now() - hoverStart;
+}
+check(`large model hover responds quickly (${largeHoverMs} ms)`, largeHoverMs >= 0 && largeHoverMs < 1000, `${largeHoverMs} ms`);
+await page.mouse.move(10, 10);
+await settle(100);
 
 // 13 ─ mobile layout
 const mobile = await context.newPage();
@@ -398,6 +490,23 @@ await mobile.evaluate(() => document.fonts.ready);
 await mobile.waitForTimeout(500);
 check('mobile shows workflow tabs', (await mobile.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
 check('mobile shows the results panel', (await mobile.locator('.panel').isVisible()) && (await mobile.locator('.kpi-value').count()) === 4);
+check('mobile shows the diagram toolbar', await mobile.locator('.hud-diagrams').isVisible());
+const mobileHudOverlap = await mobile.evaluate(() => {
+  const a = document.querySelector('.hud-diagrams')?.getBoundingClientRect();
+  const b = document.querySelector('.hud-zoom')?.getBoundingClientRect();
+  if (!a || !b) return true;
+  return !(a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top);
+});
+check('mobile diagram toolbar does not overlap zoom controls', !mobileHudOverlap);
+const mobileLoadBounds = await mobile.evaluate(() => {
+  const stage = document.querySelector('.stage')?.getBoundingClientRect();
+  if (!stage) return false;
+  return [...document.querySelectorAll('.load-label')].every((el) => {
+    const r = el.getBoundingClientRect();
+    return r.left >= stage.left - 1 && r.right <= stage.right + 1 && r.top >= stage.top - 1 && r.bottom <= stage.bottom + 1;
+  });
+});
+check('mobile load labels stay inside the canvas', mobileLoadBounds);
 const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 check('mobile has no horizontal overflow', overflow <= 1, `overflow ${overflow}px`);
 await mobile.getByRole('button', { name: /مثال‌ها/ }).click();

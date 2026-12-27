@@ -16,11 +16,11 @@
   --accent-2: #0f4c81;
   --accent-soft: #ccfbf1;
   --accent-ink: #0f766e;
-  --moment: #e11d48;
+  --moment: #be123c;
   --shear: #2563eb;
   --axial: #7c3aed;
-  --deformed: #d97706;
-  --load: #dc2626;
+  --deformed: #15803d;
+  --load: #ea580c;
   --settle: #b45309;
   --ok: #059669;
   --ok-soft: #d1fae5;
@@ -56,8 +56,8 @@
     --moment: #fb7185;
     --shear: #60a5fa;
     --axial: #a78bfa;
-    --deformed: #fbbf24;
-    --load: #f87171;
+    --deformed: #4ade80;
+    --load: #fb923c;
     --settle: #fbbf24;
     --ok: #34d399;
     --ok-soft: #063b2e;
@@ -711,6 +711,62 @@ option {
   color: #ffffff;
 }
 
+.hud-diagrams {
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm);
+}
+
+.diagram-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.diagram-btn:hover {
+  background: var(--surface-3);
+  color: var(--ink);
+}
+
+.diagram-btn.is-active {
+  background: color-mix(in srgb, var(--diagram-tone) 14%, var(--surface));
+  border-color: color-mix(in srgb, var(--diagram-tone) 35%, transparent);
+  color: var(--diagram-tone);
+}
+
+.diagram-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--diagram-tone);
+  opacity: 0.35;
+  flex-shrink: 0;
+}
+
+.diagram-btn.is-active .diagram-dot {
+  opacity: 1;
+}
+
 .hud-zoom {
   bottom: 12px;
   inset-inline-end: 12px;
@@ -819,6 +875,90 @@ option {
   box-shadow: var(--shadow-md);
 }
 
+.hover-card {
+  position: absolute;
+  z-index: 8;
+  min-width: 176px;
+  max-width: 230px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  direction: rtl;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.hover-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 4px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.hover-title .hover-x {
+  direction: ltr;
+  unicode-bidi: isolate;
+  color: var(--muted);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hover-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--ink-2);
+}
+
+.hover-row .hover-key {
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.hover-row .hover-val {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hover-tag {
+  display: inline-block;
+  margin-inline-start: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  color: var(--ink-2);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.hover-point {
+  fill: var(--accent);
+  stroke: var(--surface);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.member-hover-line {
+  stroke: var(--accent);
+  stroke-width: 4;
+  stroke-linecap: round;
+  opacity: 0.35;
+  pointer-events: none;
+}
+
 /* ───────────────────────────── SVG drawing ───────────────────────────── */
 
 .grid-minor {
@@ -845,6 +985,10 @@ option {
   stroke: var(--ink-2);
   fill: none;
   stroke-width: 1.8;
+}
+
+.support-fixed {
+  stroke-width: 2.2;
 }
 
 .support-axis {
@@ -971,6 +1115,18 @@ option {
   paint-order: stroke;
   stroke: var(--surface);
   stroke-width: 3px;
+}
+
+.diagram-label,
+.load-label,
+.node-label,
+.member-tag-text,
+.support-angle-label,
+.settle-label,
+.canvas-muted {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
 }
 
 .point-load-dot {
@@ -2415,6 +2571,10 @@ kbd {
     width: auto;
     flex-direction: row;
     padding: 6px 10px;
+  }
+
+  .hud-diagrams {
+    bottom: 52px;
   }
 
   .hud-coords {
