@@ -1,12 +1,117 @@
-import { useMemo } from 'react';
-import { fmt, fmtInt, fmtSci } from '../lib/format';
+import { useEffect, useMemo, useState } from 'react';
+import { fmt, fmtInt, fmtScaled, fmtSci, matrixScale, NUM_DECIMALS, type MatrixScale } from '../lib/format';
 import { AnalysisError, calculationTrace, formatFactor } from '../solver/analyze';
 import type { FModel, Trace } from '../solver/types';
-import { IconAlert, IconCheck } from './Icons';
+import { IconAlert, IconCheck, IconClose, IconFit } from './Icons';
 
 interface TracePanelProps {
   model: FModel;
   source: string;
+}
+
+interface MatrixData {
+  title: string;
+  labels: string[];
+  rows: number[][];
+  rowLabels?: string[];
+  note?: string;
+}
+
+interface VectorData {
+  title: string;
+  labels: string[];
+  values: number[];
+  note?: string;
+}
+
+type ExpandedTable = ({ kind: 'matrix' } & MatrixData) | ({ kind: 'vector' } & VectorData);
+
+function MatrixGrid({
+  labels,
+  rows,
+  rowLabels,
+  scale,
+}: {
+  labels: string[];
+  rows: number[][];
+  rowLabels?: string[];
+  scale: MatrixScale;
+}) {
+  return (
+    <div className="matrix-wrap" dir="ltr">
+      <table className="matrix-table" dir="ltr">
+        <thead>
+          <tr>
+            <th className="matrix-corner" />
+            {labels.map((label, i) => (
+              <th key={i} dir="ltr">
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, r) => (
+            <tr key={r}>
+              <th dir="ltr">{rowLabels?.[r] ?? labels[r] ?? r + 1}</th>
+              {row.map((v, c) => (
+                <td key={c} dir="ltr" className={v === 0 ? 'is-zero' : ''}>
+                  {fmtScaled(v, scale.factor, NUM_DECIMALS.matrix)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function VectorGrid({ labels, values, scale }: { labels: string[]; values: number[]; scale: MatrixScale }) {
+  return (
+    <div className="matrix-wrap" dir="ltr">
+      <table className="matrix-table vector-table" dir="ltr">
+        <thead>
+          <tr>
+            <th>درجهٔ آزادی</th>
+            <th>مقدار</th>
+          </tr>
+        </thead>
+        <tbody>
+          {values.map((v, i) => (
+            <tr key={i}>
+              <th dir="ltr">{labels[i] ?? i + 1}</th>
+              <td dir="ltr" className={v === 0 ? 'is-zero' : ''}>
+                {fmtScaled(v, scale.factor, NUM_DECIMALS.matrix)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MatrixToolbar({ scale, title, onExpand }: { scale: MatrixScale; title: string; onExpand?: () => void }) {
+  return (
+    <div className="matrix-toolbar">
+      <span className="matrix-scale">
+        ضریب مشترک: <span dir="ltr">{scale.label}</span>
+      </span>
+      {onExpand ? (
+        <button
+          type="button"
+          className="matrix-expand-btn"
+          title="بزرگ‌نمایی ماتریس در پنجرهٔ عریض"
+          aria-label={`بزرگ‌نمایی ${title}`}
+          onClick={onExpand}
+        >
+          <IconFit size={14} />
+          <span>بزرگ‌نمایی</span>
+        </button>
+      ) : null}
+    </div>
+  );
 }
 
 function MatrixTable({
@@ -16,14 +121,9 @@ function MatrixTable({
   rowLabels,
   open,
   note,
-}: {
-  title: string;
-  labels: string[];
-  rows: number[][];
-  rowLabels?: string[];
-  open?: boolean;
-  note?: string;
-}) {
+  onExpand,
+}: MatrixData & { open?: boolean; onExpand?: () => void }) {
+  const scale = useMemo(() => matrixScale(rows), [rows]);
   return (
     <details className="trace-block" open={open}>
       <summary>
@@ -33,32 +133,8 @@ function MatrixTable({
         </span>
       </summary>
       {note ? <p className="note">{note}</p> : null}
-      <div className="matrix-wrap">
-        <table className="matrix-table">
-          <thead>
-            <tr>
-              <th className="matrix-corner" />
-              {labels.map((label, i) => (
-                <th key={i} dir="ltr">
-                  {label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, r) => (
-              <tr key={r}>
-                <th dir="ltr">{rowLabels?.[r] ?? labels[r] ?? r + 1}</th>
-                {row.map((v, c) => (
-                  <td key={c} dir="ltr" className={Math.abs(v) < 1e-12 ? 'is-zero' : ''}>
-                    {fmtSci(v, 2)}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <MatrixToolbar scale={scale} title={title} onExpand={onExpand} />
+      <MatrixGrid labels={labels} rows={rows} rowLabels={rowLabels} scale={scale} />
     </details>
   );
 }
@@ -69,13 +145,9 @@ function VectorTable({
   values,
   open,
   note,
-}: {
-  title: string;
-  labels: string[];
-  values: number[];
-  open?: boolean;
-  note?: string;
-}) {
+  onExpand,
+}: VectorData & { open?: boolean; onExpand?: () => void }) {
+  const scale = useMemo(() => matrixScale([values]), [values]);
   return (
     <details className="trace-block" open={open}>
       <summary>
@@ -85,31 +157,51 @@ function VectorTable({
         </span>
       </summary>
       {note ? <p className="note">{note}</p> : null}
-      <div className="matrix-wrap">
-        <table className="matrix-table vector-table">
-          <thead>
-            <tr>
-              <th>درجهٔ آزادی</th>
-              <th>مقدار</th>
-            </tr>
-          </thead>
-          <tbody>
-            {values.map((v, i) => (
-              <tr key={i}>
-                <th dir="ltr">{labels[i] ?? i + 1}</th>
-                <td dir="ltr" className={Math.abs(v) < 1e-12 ? 'is-zero' : ''}>
-                  {fmtSci(v, 3)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <MatrixToolbar scale={scale} title={title} onExpand={onExpand} />
+      <VectorGrid labels={labels} values={values} scale={scale} />
     </details>
   );
 }
 
+function MatrixModal({ table, onClose }: { table: ExpandedTable; onClose: () => void }) {
+  const scale = useMemo(
+    () => (table.kind === 'matrix' ? matrixScale(table.rows) : matrixScale([table.values])),
+    [table],
+  );
+  return (
+    <div className="matrix-modal-overlay" role="dialog" aria-modal="true" aria-label={table.title} onClick={onClose}>
+      <div className="matrix-modal" onClick={(event) => event.stopPropagation()}>
+        <div className="matrix-modal-head">
+          <div>
+            <div className="matrix-modal-title">{table.title}</div>
+            <div className="matrix-modal-sub">
+              ضریب مشترک: <span dir="ltr">{scale.label}</span>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            title="بستن (Esc)"
+            aria-label="بستن بزرگ‌نمایی ماتریس"
+            onClick={onClose}
+            autoFocus
+          >
+            <IconClose size={18} />
+          </button>
+        </div>
+        {table.note ? <p className="note matrix-modal-note">{table.note}</p> : null}
+        {table.kind === 'matrix' ? (
+          <MatrixGrid labels={table.labels} rows={table.rows} rowLabels={table.rowLabels} scale={scale} />
+        ) : (
+          <VectorGrid labels={table.labels} values={table.values} scale={scale} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TracePanel({ model, source }: TracePanelProps) {
+  const [expanded, setExpanded] = useState<ExpandedTable | null>(null);
   const { trace, error } = useMemo<{ trace: Trace | null; error: string | null }>(() => {
     try {
       return { trace: calculationTrace(model, source, 33, 12), error: null };
@@ -117,6 +209,20 @@ export function TracePanel({ model, source }: TracePanelProps) {
       return { trace: null, error: err instanceof AnalysisError || err instanceof Error ? err.message : 'خطای نامشخص' };
     }
   }, [model, source]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [expanded]);
 
   if (error) {
     return (
@@ -134,6 +240,10 @@ export function TracePanel({ model, source }: TracePanelProps) {
   const activeLabels = trace.activeDofs.map((dof) => trace.dofLabels[dof]);
   const restrainedLabels = trace.restrainedDofs.map((dof) => trace.dofLabels[dof]);
   const eq = trace.equilibrium;
+  const openMatrix = (title: string, labels: string[], rows: number[][], rowLabels?: string[], note?: string) =>
+    setExpanded({ kind: 'matrix', title, labels, rows, rowLabels, note });
+  const openVector = (title: string, labels: string[], values: number[], note?: string) =>
+    setExpanded({ kind: 'vector', title, labels, values, note });
 
   return (
     <>
@@ -156,7 +266,8 @@ export function TracePanel({ model, source }: TracePanelProps) {
         <div>
           <div className="status-title">{eq.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}</div>
           <div className="status-sub" dir="ltr">
-            ΣFx = {fmt(eq.sumFx, 6)} · ΣFy = {fmt(eq.sumFy, 6)} · ΣM = {fmt(eq.sumMz, 6)}
+            ΣFx = {fmt(eq.sumFx, NUM_DECIMALS.equilibrium)} · ΣFy = {fmt(eq.sumFy, NUM_DECIMALS.equilibrium)} · ΣM ={' '}
+            {fmt(eq.sumMz, NUM_DECIMALS.equilibrium)}
           </div>
         </div>
       </div>
@@ -177,12 +288,6 @@ export function TracePanel({ model, source }: TracePanelProps) {
         <div>
           <span className="readout-label">غیرفعال</span>
           <span className="readout-value">{fmtInt(trace.inactiveDofs.length)}</span>
-        </div>
-        <div>
-          <span className="readout-label">درشت‌نمایی K</span>
-          <span className="readout-value" dir="ltr">
-            {fmtSci(trace.KStats.maxAbs, 2)}
-          </span>
         </div>
         <div>
           <span className="readout-label">قطر K (کمینه/بیشینه)</span>
@@ -220,8 +325,20 @@ export function TracePanel({ model, source }: TracePanelProps) {
           <>
             {trace.K && trace.F ? (
               <>
-                <MatrixTable title="ماتریس سختی سراسری K" labels={trace.dofLabels} rows={trace.K} open />
-                <VectorTable title="بردار بار گرهی معادل F" labels={trace.dofLabels} values={trace.F} open />
+                <MatrixTable
+                  title="ماتریس سختی سراسری K"
+                  labels={trace.dofLabels}
+                  rows={trace.K}
+                  open
+                  onExpand={() => openMatrix('ماتریس سختی سراسری K', trace.dofLabels, trace.K ?? [])}
+                />
+                <VectorTable
+                  title="بردار بار گرهی معادل F"
+                  labels={trace.dofLabels}
+                  values={trace.F}
+                  open
+                  onExpand={() => openVector('بردار بار گرهی معادل F', trace.dofLabels, trace.F ?? [])}
+                />
               </>
             ) : null}
             {trace.KReduced && trace.FReduced ? (
@@ -231,8 +348,22 @@ export function TracePanel({ model, source }: TracePanelProps) {
                   labels={activeLabels}
                   rows={trace.KReduced}
                   note={`درجات آزادی فعال: ${activeLabels.join('، ')}`}
+                  onExpand={() =>
+                    openMatrix(
+                      'ماتریس کاهش‌یافته K_ff',
+                      activeLabels,
+                      trace.KReduced ?? [],
+                      undefined,
+                      `درجات آزادی فعال: ${activeLabels.join('، ')}`,
+                    )
+                  }
                 />
-                <VectorTable title="بردار بار کاهش‌یافته F_f" labels={activeLabels} values={trace.FReduced} />
+                <VectorTable
+                  title="بردار بار کاهش‌یافته F_f"
+                  labels={activeLabels}
+                  values={trace.FReduced}
+                  onExpand={() => openVector('بردار بار کاهش‌یافته F_f', activeLabels, trace.FReduced ?? [])}
+                />
               </>
             ) : null}
           </>
@@ -248,11 +379,38 @@ export function TracePanel({ model, source }: TracePanelProps) {
           <p className="note">حل کامل انجام شده است؛ بردارهای پاسخ برای مدل بزرگ نمایش داده نمی‌شوند.</p>
         ) : (
           <>
-            {trace.dReduced ? <VectorTable title="جابه‌جایی درجات آزادی فعال d_f" labels={activeLabels} values={trace.dReduced} open /> : null}
-            {trace.dFull ? <VectorTable title="بردار جابه‌جایی کامل d" labels={trace.dofLabels} values={trace.dFull} /> : null}
-            {trace.reactions ? <VectorTable title="واکنش‌های تکیه‌گاهی R = K·d − F" labels={trace.dofLabels} values={trace.reactions} /> : null}
+            {trace.dReduced ? (
+              <VectorTable
+                title="جابه‌جایی درجات آزادی فعال d_f"
+                labels={activeLabels}
+                values={trace.dReduced}
+                open
+                onExpand={() => openVector('جابه‌جایی درجات آزادی فعال d_f', activeLabels, trace.dReduced ?? [])}
+              />
+            ) : null}
+            {trace.dFull ? (
+              <VectorTable
+                title="بردار جابه‌جایی کامل d"
+                labels={trace.dofLabels}
+                values={trace.dFull}
+                onExpand={() => openVector('بردار جابه‌جایی کامل d', trace.dofLabels, trace.dFull ?? [])}
+              />
+            ) : null}
+            {trace.reactions ? (
+              <VectorTable
+                title="واکنش‌های تکیه‌گاهی R = K·d − F"
+                labels={trace.dofLabels}
+                values={trace.reactions}
+                onExpand={() => openVector('واکنش‌های تکیه‌گاهی R = K·d − F', trace.dofLabels, trace.reactions ?? [])}
+              />
+            ) : null}
             {trace.prescribed && trace.prescribed.some((v) => Math.abs(v) > 1e-12) ? (
-              <VectorTable title="جابه‌جایی‌های اجباری (نشست)" labels={trace.dofLabels} values={trace.prescribed} />
+              <VectorTable
+                title="جابه‌جایی‌های اجباری (نشست)"
+                labels={trace.dofLabels}
+                values={trace.prescribed}
+                onExpand={() => openVector('جابه‌جایی‌های اجباری (نشست)', trace.dofLabels, trace.prescribed ?? [])}
+              />
             ) : null}
           </>
         )}
@@ -288,13 +446,13 @@ export function TracePanel({ model, source }: TracePanelProps) {
                 <tr key={m.element}>
                   <td>{fmtInt(m.element)}</td>
                   <td>{m.kind === 'frame' ? 'قاب' : 'خرپا'}</td>
-                  <td dir="ltr">{fmt(m.length, 2)}</td>
-                  <td dir="ltr">{fmt(m.axialI, 2)}</td>
-                  <td dir="ltr">{fmt(m.shearI, 2)}</td>
-                  <td dir="ltr">{fmt(m.momentI, 2)}</td>
-                  <td dir="ltr">{fmt(m.axialJ, 2)}</td>
-                  <td dir="ltr">{fmt(m.shearJ, 2)}</td>
-                  <td dir="ltr">{fmt(m.momentJ, 2)}</td>
+                  <td dir="ltr">{fmt(m.length, NUM_DECIMALS.length)}</td>
+                  <td dir="ltr">{fmt(m.axialI, NUM_DECIMALS.force)}</td>
+                  <td dir="ltr">{fmt(m.shearI, NUM_DECIMALS.force)}</td>
+                  <td dir="ltr">{fmt(m.momentI, NUM_DECIMALS.moment)}</td>
+                  <td dir="ltr">{fmt(m.axialJ, NUM_DECIMALS.force)}</td>
+                  <td dir="ltr">{fmt(m.shearJ, NUM_DECIMALS.force)}</td>
+                  <td dir="ltr">{fmt(m.momentJ, NUM_DECIMALS.moment)}</td>
                 </tr>
               ))}
             </tbody>
@@ -321,10 +479,10 @@ export function TracePanel({ model, source }: TracePanelProps) {
                   <tr key={m.element}>
                     <td>{fmtInt(m.element)}</td>
                     <td dir="ltr" className="mono-cell">
-                      {m.fLocal.map((v) => fmt(v, 2)).join(' · ')}
+                      {m.fLocal.map((v) => fmt(v, NUM_DECIMALS.force)).join(' · ')}
                     </td>
                     <td dir="ltr" className="mono-cell">
-                      {m.fGlobal.map((v) => fmt(v, 2)).join(' · ')}
+                      {m.fGlobal.map((v) => fmt(v, NUM_DECIMALS.force)).join(' · ')}
                     </td>
                   </tr>
                 ))}
@@ -337,6 +495,8 @@ export function TracePanel({ model, source }: TracePanelProps) {
           kN و kN·m و جابه‌جایی‌ها بر حسب m و rad هستند.
         </p>
       </section>
+
+      {expanded ? <MatrixModal table={expanded} onClose={() => setExpanded(null)} /> : null}
     </>
   );
 }

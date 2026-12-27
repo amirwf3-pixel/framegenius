@@ -87,6 +87,9 @@ await pickExample(/^قاب یک‌دهانه /);
 await page.getByRole('button', { name: /گزارش/ }).click();
 await page.waitForTimeout(500);
 await shot('report.png');
+await page.locator('.sheet-table-wrap').first().scrollIntoViewIfNeeded();
+await settle(200);
+await shot('report-table.png');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
 
@@ -103,6 +106,17 @@ await settle(250);
 await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
 await settle();
 await shot('trace.png');
+await page.locator('.matrix-expand-btn').first().click();
+await page.waitForSelector('.matrix-modal', { timeout: 2000 }).catch(() => {});
+await settle(200);
+await shot('matrix-modal.png');
+await page.keyboard.press('Escape');
+await settle(200);
+await page.getByRole('tab', { name: 'خلاصه', exact: true }).click();
+await settle(200);
+await page.locator('.source-table-wrap').scrollIntoViewIfNeeded();
+await settle(200);
+await shot('source-table.png');
 
 await pickExample(/^نشست تکیه‌گاه /);
 await shot('settlement.png');
@@ -157,6 +171,46 @@ await mobile.getByRole('button', { name: /محوری N/ }).click();
 await mobile.waitForTimeout(450);
 await mobile.screenshot({ path: resolve(outDir, 'mobile-truss.png') });
 console.log('  wrote mobile-truss.png');
+
+async function scrollMobilePanelTo(selector) {
+  await mobile.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    const scroller = el?.closest('.panel-body');
+    if (!el || !scroller) return;
+    const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 8;
+    scroller.scrollTop = top;
+  }, selector);
+  await mobile.waitForTimeout(200);
+}
+
+await mobilePickExample(/^حالت‌ها و ترکیب‌های بار /);
+await mobile.getByRole('tab', { name: 'مسیر محاسبه' }).click();
+await mobile.waitForTimeout(450);
+await scrollMobilePanelTo('.matrix-toolbar');
+await mobile.screenshot({ path: resolve(outDir, 'mobile-trace.png') });
+console.log('  wrote mobile-trace.png');
+await mobile.locator('.matrix-expand-btn').first().tap();
+await mobile.waitForSelector('.matrix-modal', { timeout: 2000 }).catch(() => {});
+await mobile.waitForTimeout(250);
+await mobile.screenshot({ path: resolve(outDir, 'mobile-matrix-modal.png') });
+console.log('  wrote mobile-matrix-modal.png');
+await mobile.locator('.matrix-modal .icon-btn').tap().catch(() => {});
+await mobile.waitForTimeout(200);
+await mobile.getByRole('tab', { name: 'خلاصه', exact: true }).tap();
+await mobile.waitForTimeout(250);
+await scrollMobilePanelTo('.source-table-wrap');
+await mobile.screenshot({ path: resolve(outDir, 'mobile-source-table.png') });
+console.log('  wrote mobile-source-table.png');
+await mobile.getByRole('button', { name: /گزارش/ }).tap();
+await mobile.waitForTimeout(500);
+await mobile.screenshot({ path: resolve(outDir, 'mobile-report.png') });
+console.log('  wrote mobile-report.png');
+await mobile.locator('.sheet-table-wrap').first().scrollIntoViewIfNeeded();
+await mobile.waitForTimeout(200);
+await mobile.screenshot({ path: resolve(outDir, 'mobile-report-table.png') });
+console.log('  wrote mobile-report-table.png');
+await mobile.locator('.report-toolbar .btn.ghost').tap().catch(() => {});
+await mobile.waitForTimeout(200);
 
 await browser.close();
 if (errors.length) {

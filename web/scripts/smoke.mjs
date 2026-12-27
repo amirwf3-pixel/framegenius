@@ -80,6 +80,21 @@ const loadDir = await page.locator('.load-label').first().evaluate((el) => {
 });
 check('SVG load labels are LTR isolated', loadDir.direction === 'ltr' && loadDir.unicodeBidi === 'isolate', JSON.stringify(loadDir));
 check('fixed supports are drawn without hinge-like node dots', (await page.locator('.support-fixed').count()) === 2 && (await page.locator('.node-dot').count()) === 2);
+check('small origin zero under the left support is removed', (await page.locator('.canvas-muted').count()) === 0);
+const panelTableCheck = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll('.data-table th, .data-table td')];
+  const aligned = cells.length > 0 && cells.every((el) => getComputedStyle(el).textAlign === 'center');
+  const tabular = cells.every((el) => getComputedStyle(el).fontVariantNumeric.includes('tabular-nums'));
+  const clipped = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
+  const panelText = document.querySelector('.panel')?.innerText ?? '';
+  const kpiText = [...document.querySelectorAll('.kpi-value')].map((el) => el.textContent ?? '').join(' ');
+  return { count: cells.length, aligned, tabular, clipped, grouping: panelText.includes('٬') || kpiText.includes('٬') };
+});
+check(
+  'panel table headers and cells are aligned with tabular Persian numbers',
+  panelTableCheck.count > 0 && panelTableCheck.aligned && panelTableCheck.tabular && panelTableCheck.clipped === 0 && !panelTableCheck.grouping,
+  JSON.stringify(panelTableCheck),
+);
 const refLabels = await page.locator('.diagram-label').allTextContents();
 check(
   'important moment labels are all present',
@@ -195,6 +210,26 @@ check('inclined support angle is drawn', (await page.locator('.support-angle-lab
 await pickExample(/^حالت‌ها و ترکیب‌های بار /);
 check('combinations example opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
 check('source table lists 4 cases + 10 combinations', (await page.locator('.source-table tbody tr').count()) === 14);
+const sourceFit = await page.evaluate(() => {
+  const wrap = document.querySelector('.source-table-wrap');
+  const table = document.querySelector('.source-table');
+  const cells = [...document.querySelectorAll('.source-table th, .source-table td')];
+  const clipped = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
+  const aligned = cells.every((el) => getComputedStyle(el).textAlign === 'center');
+  return {
+    wrapScroll: wrap?.scrollWidth ?? 0,
+    wrapClient: wrap?.clientWidth ?? 0,
+    tableScroll: table?.scrollWidth ?? 0,
+    tableClient: table?.clientWidth ?? 0,
+    clipped,
+    aligned,
+  };
+});
+check(
+  'states and combinations table fits the panel without horizontal scroll',
+  sourceFit.wrapScroll <= sourceFit.wrapClient + 1 && sourceFit.tableScroll <= sourceFit.tableClient + 1 && sourceFit.clipped === 0 && sourceFit.aligned,
+  JSON.stringify(sourceFit),
+);
 check('envelope banner is shown', (await page.locator('.status-banner.is-info').count()) === 1);
 const envMemberBox = await page.locator('.member').nth(1).boundingBox();
 if (envMemberBox) {
@@ -212,6 +247,117 @@ await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
 await settle(250);
 check('trace shows the stiffness matrix', (await page.locator('.matrix-table').count()) >= 1);
 check('trace shows the equilibrium check', (await page.locator('.status-banner.is-ok').count()) === 1);
+const kffBlock = page.locator('.trace-block').filter({ hasText: 'K_ff' }).first();
+if ((await kffBlock.count()) > 0) {
+  await kffBlock.locator('summary').click();
+  await settle(150);
+}
+const traceCheck = await page.evaluate(() => {
+  const matrixTables = [...document.querySelectorAll('.matrix-table')];
+  const vectorTables = [...document.querySelectorAll('.vector-table')];
+  const wraps = [...document.querySelectorAll('.matrix-wrap')];
+  const ltr = [...matrixTables, ...vectorTables, ...wraps].every((el) => getComputedStyle(el).direction === 'ltr');
+  const firstMatrix = matrixTables[0];
+  const headerCells = firstMatrix ? [...firstMatrix.querySelectorAll('thead th')] : [];
+  const firstRow = firstMatrix?.querySelector('tbody tr');
+  const rowHeader = firstRow?.querySelector('th');
+  const firstData = firstRow?.querySelector('td');
+  const headerOrder = Boolean(
+    headerCells.length >= 3 &&
+      headerCells[0].getBoundingClientRect().x < headerCells[1].getBoundingClientRect().x &&
+      headerCells[1].getBoundingClientRect().x < headerCells[2].getBoundingClientRect().x &&
+      rowHeader &&
+      firstData &&
+      rowHeader.getBoundingClientRect().x < firstData.getBoundingClientRect().x,
+  );
+  const scales = [...document.querySelectorAll('.matrix-scale')].map((el) => el.textContent ?? '');
+  const scaleOk = scales.length >= 4 && scales.every((text) => text.includes('ضریب مشترک'));
+  const sticky = [...document.querySelectorAll('.matrix-table thead th, .matrix-table tbody th')].every(
+    (el) => getComputedStyle(el).position === 'sticky',
+  );
+  const corner = document.querySelector('.matrix-table thead th.matrix-corner');
+  const cornerSticky = Boolean(corner && getComputedStyle(corner).position === 'sticky' && Number(getComputedStyle(corner).zIndex) >= 3);
+  const cells = [...document.querySelectorAll('.matrix-table td')];
+  const zeroConsistent = cells.every(
+    (el) => (el.classList.contains('is-zero') && el.textContent === '۰') || (!el.classList.contains('is-zero') && el.textContent !== '۰'),
+  );
+  const clipped = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
+  const statsText = document.querySelector('.trace-stats')?.innerText ?? '';
+  const statsCount = document.querySelectorAll('.trace-stats > div').length;
+  const noGrouping = !(document.querySelector('.panel')?.innerText ?? '').includes('٬');
+  return {
+    matrixCount: matrixTables.length,
+    vectorCount: vectorTables.length,
+    ltr,
+    headerOrder,
+    scaleOk,
+    scales: scales.slice(0, 4),
+    sticky,
+    cornerSticky,
+    zeroConsistent,
+    clipped,
+    statsCount,
+    noKZoomCard: !statsText.includes('درشت‌نمایی K'),
+    noGrouping,
+  };
+});
+check(
+  'matrices K, K_ff and vectors are LTR with common scale labels',
+  traceCheck.matrixCount >= 3 && traceCheck.vectorCount >= 2 && traceCheck.ltr && traceCheck.headerOrder && traceCheck.scaleOk,
+  JSON.stringify(traceCheck),
+);
+check(
+  'matrix headers and title column are sticky and cells are not clipped',
+  traceCheck.sticky && traceCheck.cornerSticky && traceCheck.clipped === 0 && traceCheck.zeroConsistent,
+  JSON.stringify(traceCheck),
+);
+check('K zoom card is removed and trace numbers have no grouping gaps', traceCheck.statsCount === 5 && traceCheck.noKZoomCard && traceCheck.noGrouping, JSON.stringify(traceCheck));
+const stickyScroll = await page.evaluate(() => {
+  const wrap = document.querySelector('.matrix-wrap');
+  if (!wrap) return null;
+  wrap.scrollLeft = 120;
+  wrap.scrollTop = 80;
+  const wr = wrap.getBoundingClientRect();
+  const corner = wrap.querySelector('thead th.matrix-corner')?.getBoundingClientRect();
+  const rowHead = wrap.querySelector('tbody th')?.getBoundingClientRect();
+  const head = wrap.querySelector('thead th:nth-child(2)')?.getBoundingClientRect();
+  return {
+    cornerAtTopLeft: Boolean(corner && Math.abs(corner.left - wr.left) <= 2 && Math.abs(corner.top - wr.top) <= 2),
+    rowHeadAtLeft: Boolean(rowHead && Math.abs(rowHead.left - wr.left) <= 2),
+    headAtTop: Boolean(head && Math.abs(head.top - wr.top) <= 2),
+  };
+});
+check(
+  'sticky matrix headers stay in place while scrolling',
+  Boolean(stickyScroll) && stickyScroll.cornerAtTopLeft && stickyScroll.rowHeadAtLeft && stickyScroll.headAtTop,
+  JSON.stringify(stickyScroll),
+);
+await page.locator('.matrix-expand-btn').first().click();
+await page.waitForSelector('.matrix-modal', { timeout: 2000 });
+const modalCheck = await page.evaluate(() => {
+  const modal = document.querySelector('.matrix-modal');
+  const table = document.querySelector('.matrix-modal .matrix-table');
+  const wrap = document.querySelector('.matrix-modal .matrix-wrap');
+  const title = document.querySelector('.matrix-modal-title')?.textContent ?? '';
+  const scale = document.querySelector('.matrix-modal-sub')?.textContent ?? '';
+  const cells = [...document.querySelectorAll('.matrix-modal .matrix-table td')];
+  return {
+    width: modal?.getBoundingClientRect().width ?? 0,
+    title,
+    scale,
+    ltr: Boolean(table && getComputedStyle(table).direction === 'ltr'),
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    scrollable: Boolean(wrap && wrap.scrollWidth >= wrap.clientWidth),
+  };
+});
+check(
+  'matrix maximize opens a wide LTR window with scale and no clipped numbers',
+  modalCheck.width > 800 && modalCheck.title.includes('K') && modalCheck.scale.includes('ضریب مشترک') && modalCheck.ltr && modalCheck.clipped === 0,
+  JSON.stringify(modalCheck),
+);
+await page.keyboard.press('Escape');
+await settle(200);
+check('matrix maximize closes with Escape', (await page.locator('.matrix-modal').count()) === 0);
 await page.getByRole('tab', { name: 'خلاصه', exact: true }).click();
 await settle(150);
 await page.locator('.view-select select').selectOption('1.2D+1.0L+1.6W');
@@ -394,12 +540,30 @@ check('DXF diagram export includes diagram and deformed layers', dxfDiagrams.tex
 await openExport();
 const dxfEnvelope = await downloadVia(/پوش نتایج/);
 check('DXF envelope export uses the ENVELOPE layer', dxfEnvelope.text.includes('\n8\nENVELOPE\n'));
+check(
+  'CSV and DXF exports keep Latin digits',
+  !/[۰-۹]/.test(membersFile.text) && !/[۰-۹]/.test(envelopeFile.text) && !/[۰-۹]/.test(dxfModel.text) && !/[۰-۹]/.test(dxfDiagrams.text),
+);
 
 // 10 ─ report and shortcuts
 await page.getByRole('button', { name: /گزارش/ }).click();
 await settle(450);
 const reportText = await page.locator('.report-sheet').innerText();
 check('report contains summary, reactions and member forces', reportText.includes('خلاصهٔ نتایج') && reportText.includes('واکنش‌های تکیه‌گاهی') && reportText.includes('نیروهای انتهایی اعضا'));
+const reportCheck = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];
+  const aligned = cells.length > 0 && cells.every((el) => getComputedStyle(el).textAlign === 'center');
+  const clipped = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
+  const wraps = [...document.querySelectorAll('.sheet-table-wrap')];
+  const fit = wraps.every((el) => el.scrollWidth <= el.clientWidth + 1);
+  const grouping = (document.querySelector('.report-sheet')?.innerText ?? '').includes('٬');
+  return { count: cells.length, aligned, clipped, fit, grouping };
+});
+check(
+  'report tables align headers and cells with unclipped Persian numbers',
+  reportCheck.count > 0 && reportCheck.aligned && reportCheck.clipped === 0 && reportCheck.fit && !reportCheck.grouping,
+  JSON.stringify(reportCheck),
+);
 await page.keyboard.press('Escape');
 await settle(250);
 check('report closes with Escape', (await page.locator('.report-sheet').count()) === 0);
@@ -562,6 +726,47 @@ await mobile.waitForTimeout(150);
 await mobile.getByRole('menuitem', { name: /^تیر ساده / }).click();
 await mobile.waitForTimeout(500);
 check('mobile example switch works', (await mobile.locator('.kpi-value').count()) === 4 && (await mobile.locator('.solver-pill.is-ok').count()) === 1);
+await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
+await mobile.waitForTimeout(150);
+await mobile.getByRole('menuitem', { name: /^حالت‌ها و ترکیب‌های بار / }).click();
+await mobile.waitForTimeout(500);
+const mobileSourceFit = await mobile.evaluate(() => {
+  const wrap = document.querySelector('.source-table-wrap');
+  const table = document.querySelector('.source-table');
+  const cells = [...document.querySelectorAll('.source-table th, .source-table td')];
+  return {
+    wrapScroll: wrap?.scrollWidth ?? 0,
+    wrapClient: wrap?.clientWidth ?? 0,
+    tableScroll: table?.scrollWidth ?? 0,
+    tableClient: table?.clientWidth ?? 0,
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    aligned: cells.every((el) => getComputedStyle(el).textAlign === 'center'),
+  };
+});
+check(
+  'mobile states and combinations table fits without horizontal scroll',
+  mobileSourceFit.wrapScroll <= mobileSourceFit.wrapClient + 1 && mobileSourceFit.tableScroll <= mobileSourceFit.tableClient + 1 && mobileSourceFit.clipped === 0 && mobileSourceFit.aligned,
+  JSON.stringify(mobileSourceFit),
+);
+await mobile.getByRole('tab', { name: 'مسیر محاسبه' }).click();
+await mobile.waitForTimeout(350);
+const mobileTrace = await mobile.evaluate(() => {
+  const tables = [...document.querySelectorAll('.matrix-table, .vector-table')];
+  const scales = [...document.querySelectorAll('.matrix-scale')];
+  const cells = [...document.querySelectorAll('.matrix-table td')];
+  return {
+    count: tables.length,
+    ltr: tables.length > 0 && tables.every((el) => getComputedStyle(el).direction === 'ltr'),
+    scales: scales.length,
+    scaleOk: scales.length >= 2 && scales.every((el) => (el.textContent ?? '').includes('ضریب مشترک')),
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+  };
+});
+check(
+  'mobile trace matrices are LTR with scale labels and unclipped numbers',
+  mobileTrace.count >= 2 && mobileTrace.ltr && mobileTrace.scaleOk && mobileTrace.clipped === 0,
+  JSON.stringify(mobileTrace),
+);
 check('mobile has no page errors', mobileErrors.length === 0, mobileErrors.join(' | '));
 
 // 14 ─ touch interaction on mobile

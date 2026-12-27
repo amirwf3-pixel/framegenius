@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { fmt, fmtInt } from '../lib/format';
+import { fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
 import { formatFactor } from '../solver/analyze';
 import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
 import { IconClose, IconPrint, Logo } from './Icons';
@@ -24,7 +24,7 @@ function persianDate(): string {
 }
 
 function loc(e: Extreme): string {
-  if (e.element !== null) return `عضو ${fmtInt(e.element)}${e.x !== null ? ` در x=${fmt(e.x, 2)} m` : ''}`;
+  if (e.element !== null) return `عضو ${fmtInt(e.element)}${e.x !== null ? ` در x=${fmt(e.x, NUM_DECIMALS.coord)} m` : ''}`;
   if (e.node !== null) return `گرهٔ ${fmtInt(e.node)}`;
   return '—';
 }
@@ -110,26 +110,26 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   <div className="sheet-kpis">
                     <div>
                       <span>بیشینهٔ تغییرمکان</span>
-                      <strong dir="ltr">{fmt(summary.displacement.value * 1000, 2)} mm</strong>
+                      <strong dir="ltr">{fmt(summary.displacement.value * 1000, NUM_DECIMALS.dispMm)} mm</strong>
                       <small>{loc(summary.displacement)}</small>
                     </div>
                     <div>
                       <span>لنگر خمشی بحرانی</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.moment).value, 2)} kN·m</strong>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.moment).value, NUM_DECIMALS.moment)} kN·m</strong>
                       <small>{loc(criticalExtreme(summary.moment))}</small>
                     </div>
                     <div>
                       <span>برش بحرانی</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.shear).value, 2)} kN</strong>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.shear).value, NUM_DECIMALS.force)} kN</strong>
                       <small>{loc(criticalExtreme(summary.shear))}</small>
                     </div>
                     <div>
                       <span>محوری بحرانی ({criticalExtreme(summary.axial).value < 0 ? 'فشاری' : criticalExtreme(summary.axial).value > 0 ? 'کششی' : 'صفر'})</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.axial).value, 2)} kN</strong>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.axial).value, NUM_DECIMALS.force)} kN</strong>
                       <small>{loc(criticalExtreme(summary.axial))}</small>
                     </div>
                   </div>
-                  <table className="sheet-table">
+                  <div className="sheet-table-wrap"><table className="sheet-table">
                     <thead>
                       <tr>
                         <th>کمیت</th>
@@ -143,17 +143,17 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       </tr>
                     </thead>
                     <tbody>
-                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, 2)}
-                      {rangeRow('برش V', 'kN', summary.shear, 2)}
-                      {rangeRow('محوری N', 'kN', summary.axial, 2)}
-                      {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, 3)}
-                      {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, 3)}
-                      {rangeRow('دوران θ', 'mrad', { max: { ...summary.rz.max, value: summary.rz.max.value * 1000 }, min: { ...summary.rz.min, value: summary.rz.min.value * 1000 } }, 3)}
-                      {rangeRow('واکنش Rx', 'kN', summary.rx, 2)}
-                      {rangeRow('واکنش Ry', 'kN', summary.ry, 2)}
-                      {rangeRow('واکنش Mz', 'kN·m', summary.rm, 2)}
+                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, NUM_DECIMALS.moment)}
+                      {rangeRow('برش V', 'kN', summary.shear, NUM_DECIMALS.force)}
+                      {rangeRow('محوری N', 'kN', summary.axial, NUM_DECIMALS.force)}
+                      {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, NUM_DECIMALS.dispMm)}
+                      {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, NUM_DECIMALS.dispMm)}
+                      {rangeRow('دوران θ', 'mrad', { max: { ...summary.rz.max, value: summary.rz.max.value * 1000 }, min: { ...summary.rz.min, value: summary.rz.min.value * 1000 } }, NUM_DECIMALS.rotationMrad)}
+                      {rangeRow('واکنش Rx', 'kN', summary.rx, NUM_DECIMALS.force)}
+                      {rangeRow('واکنش Ry', 'kN', summary.ry, NUM_DECIMALS.force)}
+                      {rangeRow('واکنش Mz', 'kN·m', summary.rm, NUM_DECIMALS.moment)}
                     </tbody>
-                  </table>
+                  </table></div>
                 </>
               ) : null}
               {activeResult ? (
@@ -161,8 +161,8 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'} —
                   <span dir="ltr">
                     {' '}
-                    ΣFx = {fmt(activeResult.equilibrium.sumFx, 6)} kN · ΣFy = {fmt(activeResult.equilibrium.sumFy, 6)} kN · ΣM ={' '}
-                    {fmt(activeResult.equilibrium.sumMz, 6)} kN·m
+                    ΣFx = {fmt(activeResult.equilibrium.sumFx, NUM_DECIMALS.equilibrium)} kN · ΣFy = {fmt(activeResult.equilibrium.sumFy, NUM_DECIMALS.equilibrium)} kN · ΣM ={' '}
+                    {fmt(activeResult.equilibrium.sumMz, NUM_DECIMALS.equilibrium)} kN·m
                   </span>
                 </p>
               ) : (
@@ -180,7 +180,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
             {sources.length > 1 ? (
               <section className="sheet-section">
                 <h2>حالت‌ها و ترکیب‌های بار</h2>
-                <table className="sheet-table">
+                <div className="sheet-table-wrap"><table className="sheet-table">
                   <thead>
                     <tr>
                       <th>منبع</th>
@@ -199,15 +199,15 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                         <td dir="ltr">{cr.name}</td>
                         <td>{cr.kind === 'combination' ? 'ترکیب' : 'حالت'}</td>
                         <td dir="ltr">{cr.factors.map(([n, f]) => `${formatFactor(f)}${n}`).join(' + ')}</td>
-                        <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, 2)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.moment).value, 2)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.shear).value, 2)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.axial).value, 2)}</td>
+                        <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, NUM_DECIMALS.dispMm)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.moment).value, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.shear).value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.axial).value, NUM_DECIMALS.force)}</td>
                         <td>{cr.result.equilibrium.ok ? 'برقرار' : 'هشدار'}</td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </section>
             ) : null}
 
@@ -218,7 +218,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   {reactions.length === 0 ? (
                     <p className="sheet-muted">تکیه‌گاهی تعریف نشده است.</p>
                   ) : (
-                    <table className="sheet-table">
+                    <div className="sheet-table-wrap"><table className="sheet-table">
                       <thead>
                         <tr>
                           <th>گره</th>
@@ -231,19 +231,19 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                         {reactions.map((r) => (
                           <tr key={r.node}>
                             <td>{fmtInt(r.node)}</td>
-                            <td dir="ltr">{fmt(r.rx, 3)}</td>
-                            <td dir="ltr">{fmt(r.ry, 3)}</td>
-                            <td dir="ltr">{fmt(r.rm, 3)}</td>
+                            <td dir="ltr">{fmt(r.rx, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.ry, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.rm, NUM_DECIMALS.moment)}</td>
                           </tr>
                         ))}
                       </tbody>
-                    </table>
+                    </table></div>
                   )}
                 </section>
 
                 <section className="sheet-section">
                   <h2>تغییرمکان گره‌ها</h2>
-                  <table className="sheet-table">
+                  <div className="sheet-table-wrap"><table className="sheet-table">
                     <thead>
                       <tr>
                         <th>گره</th>
@@ -256,18 +256,18 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       {activeResult.nodes.map((n) => (
                         <tr key={n.node}>
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.ux * 1000, 3)}</td>
-                          <td dir="ltr">{fmt(n.uy * 1000, 3)}</td>
-                          <td dir="ltr">{fmt(n.rz * 1000, 3)}</td>
+                          <td dir="ltr">{fmt(n.ux * 1000, NUM_DECIMALS.dispMm)}</td>
+                          <td dir="ltr">{fmt(n.uy * 1000, NUM_DECIMALS.dispMm)}</td>
+                          <td dir="ltr">{fmt(n.rz * 1000, NUM_DECIMALS.rotationMrad)}</td>
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></div>
                 </section>
 
                 <section className="sheet-section">
                   <h2>نیروهای انتهایی اعضا</h2>
-                  <table className="sheet-table">
+                  <div className="sheet-table-wrap"><table className="sheet-table">
                     <thead>
                       <tr>
                         <th>عضو</th>
@@ -286,17 +286,17 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                         <tr key={m.element}>
                           <td>{fmtInt(m.element)}</td>
                           <td>{m.kind === 'frame' ? 'قاب' : 'خرپا'}</td>
-                          <td dir="ltr">{fmt(m.length, 2)}</td>
-                          <td dir="ltr">{fmt(m.axialI, 2)}</td>
-                          <td dir="ltr">{fmt(m.shearI, 2)}</td>
-                          <td dir="ltr">{fmt(m.momentI, 2)}</td>
-                          <td dir="ltr">{fmt(m.axialJ, 2)}</td>
-                          <td dir="ltr">{fmt(m.shearJ, 2)}</td>
-                          <td dir="ltr">{fmt(m.momentJ, 2)}</td>
+                          <td dir="ltr">{fmt(m.length, NUM_DECIMALS.length)}</td>
+                          <td dir="ltr">{fmt(m.axialI, NUM_DECIMALS.force)}</td>
+                          <td dir="ltr">{fmt(m.shearI, NUM_DECIMALS.force)}</td>
+                          <td dir="ltr">{fmt(m.momentI, NUM_DECIMALS.moment)}</td>
+                          <td dir="ltr">{fmt(m.axialJ, NUM_DECIMALS.force)}</td>
+                          <td dir="ltr">{fmt(m.shearJ, NUM_DECIMALS.force)}</td>
+                          <td dir="ltr">{fmt(m.momentJ, NUM_DECIMALS.moment)}</td>
                         </tr>
                       ))}
                     </tbody>
-                  </table>
+                  </table></div>
                 </section>
               </>
             ) : null}
@@ -304,7 +304,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
             {env ? (
               <section className="sheet-section">
                 <h2>پوش اعضا (حداکثر و حداقل)</h2>
-                <table className="sheet-table">
+                <div className="sheet-table-wrap"><table className="sheet-table">
                   <thead>
                     <tr>
                       <th>عضو</th>
@@ -324,20 +324,20 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     {env.members.map((em) => (
                       <tr key={em.element}>
                         <td>{fmtInt(em.element)}</td>
-                        <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.momentMax.x ?? 0, 2)}</td>
+                        <td dir="ltr">{fmt(em.momentMax.value, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmt(em.momentMax.x ?? 0, NUM_DECIMALS.coord)}</td>
                         <td dir="ltr">{em.momentMax.case}</td>
-                        <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.momentMin.x ?? 0, 2)}</td>
+                        <td dir="ltr">{fmt(em.momentMin.value, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmt(em.momentMin.x ?? 0, NUM_DECIMALS.coord)}</td>
                         <td dir="ltr">{em.momentMin.case}</td>
-                        <td dir="ltr">{fmt(em.shearMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.shearMin.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.axialMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.axialMin.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.shearMax.value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmt(em.shearMin.value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmt(em.axialMax.value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmt(em.axialMin.value, NUM_DECIMALS.force)}</td>
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </table></div>
               </section>
             ) : null}
 

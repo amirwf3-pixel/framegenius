@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import { clamp, fmt, fmtInt } from '../lib/format';
+import { clamp, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
 import { formatFactor, loadCaseOf, memberDisplacementAt } from '../solver/analyze';
 import { deformedCurve } from '../solver/deformed';
 import { internalForcesFromLoads } from '../solver/stiffness';
@@ -213,7 +213,7 @@ function criticalValue(max: number, min: number): number {
   return Math.abs(min) > Math.abs(max) ? min : max;
 }
 
-function fmtRange(min: number, max: number, digits = 1): string {
+function fmtRange(min: number, max: number, digits = 2): string {
   if (Math.abs(max - min) < 1e-9) return fmt(max, digits);
   return `${fmt(min, digits)} … ${fmt(max, digits)}`;
 }
@@ -868,9 +868,6 @@ export function CanvasView({
         {origin.y >= 0 && origin.y <= size.h ? (
           <line x1={0} y1={origin.y} x2={size.w} y2={origin.y} className="grid-axis" />
         ) : null}
-        <text x={origin.x - 10} y={origin.y + 16} textAnchor="end" className="canvas-muted">
-          ۰
-        </text>
       </g>
     );
   })();
@@ -1584,9 +1581,9 @@ export function CanvasView({
 
   const cursorCoords = cursor ? (
     <div className="hud hud-coords" dir="ltr">
-      <span>x</span> {fmt(cursor.x, 2)} <span className="muted-inline">m</span>
+      <span>x</span> {fmt(cursor.x, NUM_DECIMALS.coord)} <span className="muted-inline">m</span>
       <span className="coord-sep" />
-      <span>y</span> {fmt(cursor.y, 2)} <span className="muted-inline">m</span>
+      <span>y</span> {fmt(cursor.y, NUM_DECIMALS.coord)} <span className="muted-inline">m</span>
     </div>
   ) : null;
 
@@ -1620,18 +1617,18 @@ export function CanvasView({
     : '';
   const hoverMomentText = hoverInfo
     ? hoverInfo.kind === 'case'
-      ? `${fmt(hoverInfo.moment, 1)} kN·m`
-      : `${fmtRange(hoverInfo.momentMin, hoverInfo.momentMax, 1)} kN·m`
+      ? `${fmt(hoverInfo.moment, NUM_DECIMALS.moment)} kN·m`
+      : `${fmtRange(hoverInfo.momentMin, hoverInfo.momentMax, NUM_DECIMALS.moment)} kN·m`
     : '';
   const hoverShearText = hoverInfo
     ? hoverInfo.kind === 'case'
-      ? `${fmt(hoverInfo.shear, 1)} kN`
-      : `${fmtRange(hoverInfo.shearMin, hoverInfo.shearMax, 1)} kN`
+      ? `${fmt(hoverInfo.shear, NUM_DECIMALS.force)} kN`
+      : `${fmtRange(hoverInfo.shearMin, hoverInfo.shearMax, NUM_DECIMALS.force)} kN`
     : '';
   const hoverAxialText = hoverInfo
     ? hoverInfo.kind === 'case'
-      ? `${fmt(hoverInfo.axial, 1)} kN`
-      : `${fmtRange(hoverInfo.axialMin, hoverInfo.axialMax, 1)} kN`
+      ? `${fmt(hoverInfo.axial, NUM_DECIMALS.force)} kN`
+      : `${fmtRange(hoverInfo.axialMin, hoverInfo.axialMax, NUM_DECIMALS.force)} kN`
     : '';
 
   return (
@@ -1756,7 +1753,7 @@ export function CanvasView({
         >
           <div className="hover-title">
             <span>عضو {fmtInt(hoverInfo.element)}</span>
-            <span className="hover-x">x = {fmt(hoverInfo.x, 2)} m</span>
+            <span className="hover-x">x = {fmt(hoverInfo.x, NUM_DECIMALS.coord)} m</span>
           </div>
           <div className="hover-row">
             <span className="hover-key">M</span>
@@ -1776,7 +1773,7 @@ export function CanvasView({
           <div className="hover-row">
             <span className="hover-key">δ</span>
             <span className="hover-val">
-              {fmt(hoverInfo.disp * 1000, 2)} mm
+              {fmt(hoverInfo.disp * 1000, NUM_DECIMALS.dispMm)} mm
               {hoverInfo.kind === 'envelope' ? ' (بیشینه)' : ''}
             </span>
           </div>
@@ -1805,7 +1802,7 @@ export function CanvasView({
           <div className="hover-bar-main">
             <span className="hover-bar-title">
               عضو {fmtInt(hoverInfo.element)}
-              <span className="hover-x">x = {fmt(hoverInfo.x, 2)} m</span>
+              <span className="hover-x">x = {fmt(hoverInfo.x, NUM_DECIMALS.coord)} m</span>
             </span>
             <span className="hover-bar-item">
               <span className="hover-key">M</span>
@@ -1822,7 +1819,7 @@ export function CanvasView({
             </span>
             <span className="hover-bar-item">
               <span className="hover-key">δ</span>
-              <span className="hover-val">{fmt(hoverInfo.disp * 1000, 2)} mm</span>
+              <span className="hover-val">{fmt(hoverInfo.disp * 1000, NUM_DECIMALS.dispMm)} mm</span>
               {hoverInfo.kind === 'envelope' ? <span className="hover-tag">بیشینه</span> : null}
             </span>
           </div>
