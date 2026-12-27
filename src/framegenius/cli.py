@@ -1,4 +1,4 @@
-"""Command-line interface: ``framegenius analyze model.json``."""
+"""Command-line interface: ``framegenius analyze|csv|dxf|trace|validate|examples|export``."""
 
 from __future__ import annotations
 
@@ -8,51 +8,18 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .io import load_model, model_from_dict, model_to_dict, validate_model
+from .export import model_dxf, results_csv
+from .io import load_model, model_to_dict
 from .model import ModelError
-from .report import markdown_report, summary_lines
-from .solver import AnalysisError, AnalysisResult, analyze
+from .report import (
+    full_summary_lines,
+    full_to_dict,
+    markdown_full_report,
+    trace_to_dict,
+)
+from .solver import AnalysisError, Trace, analyze_full, calculation_trace
 
 EXAMPLES_DIR = Path(__file__).resolve().parent.parent.parent / "examples"
-
-
-def _result_to_dict(result: AnalysisResult) -> dict[str, object]:
-    return {
-        "name": result.model.name,
-        "nodes": [nr.__dict__ for nr in result.nodes],
-        "members": [
-            {
-                "element": mr.element,
-                "kind": mr.kind,
-                "length": mr.length,
-                "axial_i": mr.axial_i,
-                "shear_i": mr.shear_i,
-                "moment_i": mr.moment_i,
-                "axial_j": mr.axial_j,
-                "shear_j": mr.shear_j,
-                "moment_j": mr.moment_j,
-                "local_displacements": list(mr.local_displacements),
-                "node_forces": list(mr.node_forces),
-                "stations": [
-                    {"x": s.x, "axial": s.axial, "shear": s.shear, "moment": s.moment}
-                    for s in mr.stations
-                ],
-            }
-            for mr in result.members
-        ],
-        "equilibrium": {
-            "sum_fx": result.equilibrium.sum_fx,
-            "sum_fy": result.equilibrium.sum_fy,
-            "sum_mz": result.equilibrium.sum_mz,
-            "residual": result.equilibrium.residual,
-            "ok": result.equilibrium.ok,
-        },
-        "max_displacement": result.max_displacement,
-        "max_rotation": result.max_rotation,
-        "max_moment": result.max_moment,
-        "max_shear": result.max_shear,
-        "max_axial": result.max_axial,
-    }
 
 
 def _print_examples() -> int:
@@ -80,7 +47,8 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         return 1
     print(
         f"OK — {model.name or 'Untitled'}: {len(model.nodes)} nodes, "
-        f"{len(model.elements)} elements, {len(model.supports)} supports"
+        f"{len(model.elements)} elements, {len(model.supports)} supports, "
+        f"{len(model.point_loads)} point loads, {len(model.combinations)} combinations"
     )
     return 0
 
@@ -92,17 +60,144 @@ def _cmd_analyze(args: argparse.Namespace) -> int:
         print(f"invalid model: {exc}", file=sys.stderr)
         return 1
     try:
-        result = analyze(model, stations=args.stations)
+        full = analyze_full(model, stations=args.stations)
     except AnalysisError as exc:
         print(f"analysis failed: {exc}", file=sys.stderr)
         return 2
     if args.format == "json":
-        print(json.dumps(_result_to_dict(result), indent=2, ensure_ascii=False))
+        print(json.dumps(full_to_dict(full), indent=2, ensure_ascii=False))
     elif args.format == "md":
-        print(markdown_report(result))
+        print(markdown_full_report(full))
     else:
-        print("\n".join(summary_lines(result)))
-    return 0 if result.equilibrium.ok else 3
+        print("\n".join(full_summary_lines(full)))
+    all_ok = all(cr.result.equilibrium.ok for cr in full.results)
+    return 0 if all_ok else 3
+
+
+def _cmd_csv(args: argparse.Namespace) -> int:
+    try:
+        model = load_model(args.model)
+    except (OSError, json.JSONDecodeError, ModelError) as exc:
+        print(f"invalid model: {exc}", file=sys.stderr)
+        return 1
+    try:
+        full = analyze_full(model, stations=args.stations)
+    except AnalysisError as exc:
+        print(f"analysis failed: {exc}", file=sys.stderr)
+        return 2
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = results_csv(full)
+    for name, text in files.items():
+        (out_dir / name).write_text(text, encoding="utf-8")
+    print(f"wrote {len(files)} CSV files to {out_dir}: {', '.join(sorted(files))}")
+    return 0
+
+
+def _cmd_dxf(args: argparse.Namespace) -> int:
+    try:
+        model = load_model(args.model)
+    except (OSError, json.JSONDecodeError, ModelError) as exc:
+        print(f"invalid model: {exc}", file=sys.stderr)
+        return 1
+    try:
+        full = analyze_full(model, stations=args.stations)
+    except AnalysisError as exc:
+        print(f"analysis failed: {exc}", file=sys.stderr)
+        return 2
+    source = args.source
+    result = None
+    envelope = None
+    if args.envelope:
+        envelope = full.envelope
+        source = None
+    else:
+        chosen = None
+        if source is None:
+            chosen = full.primary
+        else:
+            for cr in full.results:
+                if cr.name == source:
+                    chosen = cr.result
+                    break
+        if chosen is None:
+            print(f"unknown source '{source}'", file=sys.stderr)
+            return 1
+        result = chosen
+    diagrams = tuple(d.strip().lower() for d in args.diagrams.split(",") if d.strip())
+    dxf = model_dxf(
+        model,
+        result=result,
+        envelope=envelope,
+        diagrams=diagrams,
+        include_deformed=not args.no_deformed,
+        include_loads=not args.no_loads,
+        source=source,
+        envelope_mode=args.envelope,
+    )
+    if args.out:
+        Path(args.out).write_text(dxf, encoding="utf-8")
+        print(f"wrote DXF to {args.out}")
+    else:
+        sys.stdout.write(dxf)
+    return 0
+
+
+def _trace_lines(trace: Trace) -> list[str]:
+    lines: list[str] = []
+    lines.append(f"FrameGenius calculation trace — {trace.source} ({trace.kind})")
+    lines.append(f"  DOFs: {trace.ndof} total, {len(trace.active_dofs)} active, {len(trace.restrained_dofs)} restrained, {len(trace.inactive_dofs)} inactive")
+    lines.append(
+        f"  K: {trace.K_stats.size}x{trace.K_stats.size}, nonzeros={trace.K_stats.nonzeros}, "
+        f"max|K|={trace.K_stats.max_abs:.4e}, diag=[{trace.K_stats.min_diag:.4e}, {trace.K_stats.max_diag:.4e}]"
+    )
+    lines.append(
+        f"  K_reduced: {trace.K_reduced_stats.size}x{trace.K_reduced_stats.size}, "
+        f"nonzeros={trace.K_reduced_stats.nonzeros}, max|K|={trace.K_reduced_stats.max_abs:.4e}"
+    )
+    if trace.truncated:
+        lines.append("  (large model: matrices summarised)")
+    else:
+        if trace.F is not None:
+            lines.append("  F [kN, kN·m]: " + " ".join(f"{v:.4g}" for v in trace.F))
+        if trace.d_reduced is not None:
+            lines.append("  d_reduced: " + " ".join(f"{v:.6g}" for v in trace.d_reduced))
+        if trace.d_full is not None:
+            lines.append("  d_full [m, rad]: " + " ".join(f"{v:.6g}" for v in trace.d_full))
+        if trace.reactions is not None:
+            lines.append("  reactions [kN, kN·m]: " + " ".join(f"{v:.4g}" for v in trace.reactions))
+    lines.append(f"  member end forces (local N_i, V_i, M_i, N_j, V_j, M_j) — {trace.member_count} members")
+    for m in trace.members:
+        lines.append(
+            f"    el {m.element}: N_i={m.axial_i:.4g} V_i={m.shear_i:.4g} M_i={m.moment_i:.4g} "
+            f"N_j={m.axial_j:.4g} V_j={m.shear_j:.4g} M_j={m.moment_j:.4g}"
+        )
+    eq = trace.equilibrium
+    lines.append(
+        f"  equilibrium: {'OK' if eq.ok else 'NOT BALANCED'} "
+        f"(ΣFx={eq.sum_fx:.2e}, ΣFy={eq.sum_fy:.2e}, ΣM={eq.sum_mz:.2e})"
+    )
+    for note in trace.notes:
+        lines.append(f"  note: {note}")
+    return lines
+
+
+def _cmd_trace(args: argparse.Namespace) -> int:
+    try:
+        model = load_model(args.model)
+    except (OSError, json.JSONDecodeError, ModelError) as exc:
+        print(f"invalid model: {exc}", file=sys.stderr)
+        return 1
+    try:
+        trace = calculation_trace(model, source=args.source, stations=args.stations)
+    except AnalysisError as exc:
+        print(f"analysis failed: {exc}", file=sys.stderr)
+        return 2
+    if args.format == "json":
+        print(json.dumps(trace_to_dict(trace), indent=2, ensure_ascii=False))
+    else:
+        print("\n".join(_trace_lines(trace)))
+    return 0
 
 
 def _cmd_export(args: argparse.Namespace) -> int:
@@ -133,6 +228,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_an.add_argument("--format", choices=("text", "json", "md"), default="text")
     p_an.add_argument("--stations", type=int, default=33, help="number of diagram stations per member")
     p_an.set_defaults(func=_cmd_analyze)
+
+    p_csv = sub.add_parser("csv", help="export members, stations, reactions, displacements and envelope CSV files")
+    p_csv.add_argument("model")
+    p_csv.add_argument("--out", required=True, help="output directory")
+    p_csv.add_argument("--stations", type=int, default=33)
+    p_csv.set_defaults(func=_cmd_csv)
+
+    p_dxf = sub.add_parser("dxf", help="export an ASCII DXF drawing of the model and diagrams")
+    p_dxf.add_argument("model")
+    p_dxf.add_argument("--out", help="output DXF path (default: stdout)")
+    p_dxf.add_argument("--source", help="load case or combination name (default: primary case)")
+    p_dxf.add_argument("--diagrams", default="moment", help="comma-separated list: moment,shear,axial")
+    p_dxf.add_argument("--envelope", action="store_true", help="draw the envelope instead of a single result")
+    p_dxf.add_argument("--no-deformed", action="store_true")
+    p_dxf.add_argument("--no-loads", action="store_true")
+    p_dxf.add_argument("--stations", type=int, default=33)
+    p_dxf.set_defaults(func=_cmd_dxf)
+
+    p_tr = sub.add_parser("trace", help="print the calculation trace for a load case or combination")
+    p_tr.add_argument("model")
+    p_tr.add_argument("--source", help="load case or combination name (default: primary case)")
+    p_tr.add_argument("--format", choices=("text", "json"), default="text")
+    p_tr.add_argument("--stations", type=int, default=33)
+    p_tr.set_defaults(func=_cmd_trace)
 
     p_val = sub.add_parser("validate", help="check a model JSON file for errors")
     p_val.add_argument("model")

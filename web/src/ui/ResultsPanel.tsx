@@ -1,21 +1,52 @@
+import { useState } from 'react';
 import { fmt, fmtInt } from '../lib/format';
 import type { Selection } from '../model/modelUtils';
-import type { AnalysisResult, FModel } from '../solver/types';
-import type { DiagramState } from './CanvasView';
+import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
+import type { DiagramState, ViewSource } from './CanvasView';
 import { Toggle } from './fields';
-import { IconAlert, IconCheck } from './Icons';
+import { IconAlert, IconCheck, IconEnvelope } from './Icons';
+import { TracePanel } from './TracePanel';
 
 interface ResultsPanelProps {
   model: FModel;
+  full: FullAnalysis | null;
   result: AnalysisResult | null;
+  envelope: Envelope | null;
   error: string | null;
+  viewSource: string;
+  sources: ViewSource[];
   diagram: DiagramState;
   onDiagramChange: (diagram: DiagramState) => void;
   onSelect: (selection: Selection) => void;
   selection: Selection;
+  onViewSourceChange: (value: string) => void;
 }
 
-function Kpi({ label, value, unit, tone }: { label: string; value: string; unit: string; tone: string }) {
+type SubTab = 'summary' | 'tables' | 'envelope' | 'trace';
+
+function locationText(e: Extreme): string {
+  if (e.element !== null) {
+    return `عضو ${fmtInt(e.element)}${e.x !== null ? ` · x = ${fmt(e.x, 2)} m` : ''}`;
+  }
+  if (e.node !== null) return `گرهٔ ${fmtInt(e.node)}`;
+  return '—';
+}
+
+function Kpi({
+  label,
+  value,
+  unit,
+  tone,
+  location,
+  secondary,
+}: {
+  label: string;
+  value: string;
+  unit: string;
+  tone: string;
+  location: string;
+  secondary?: string;
+}) {
   return (
     <div className="kpi" style={{ '--kpi-tone': tone } as React.CSSProperties}>
       <span className="kpi-label">{label}</span>
@@ -23,11 +54,74 @@ function Kpi({ label, value, unit, tone }: { label: string; value: string; unit:
         {value}
         <small>{unit}</small>
       </span>
+      <span className="kpi-loc">{location}</span>
+      {secondary ? (
+        <span className="kpi-sub" dir="ltr">
+          {secondary}
+        </span>
+      ) : null}
     </div>
   );
 }
 
-export function ResultsPanel({ model, result, error, diagram, onDiagramChange, onSelect, selection }: ResultsPanelProps) {
+function SummaryKpis({ summary, isEnvelope }: { summary: Summary; isEnvelope: boolean }) {
+  const disp = summary.displacement;
+  const moment = summary.moment;
+  const shear = summary.shear;
+  const axial = summary.axial;
+  return (
+    <div className="kpi-grid">
+      <Kpi
+        label="بیشینهٔ تغییرمکان"
+        value={fmt(disp.value * 1000, 2)}
+        unit="mm"
+        tone="var(--accent)"
+        location={`${locationText(disp)}${isEnvelope ? ` · ${disp.case}` : ''}`}
+      />
+      <Kpi
+        label="لنگر خمشی"
+        value={fmt(moment.max.value, 1)}
+        unit="kN·m"
+        tone="var(--moment)"
+        location={`${locationText(moment.max)}${isEnvelope ? ` · ${moment.max.case}` : ''}`}
+        secondary={`min: ${fmt(moment.min.value, 1)}`}
+      />
+      <Kpi
+        label="نیروی برشی"
+        value={fmt(shear.max.value, 1)}
+        unit="kN"
+        tone="var(--shear)"
+        location={`${locationText(shear.max)}${isEnvelope ? ` · ${shear.max.case}` : ''}`}
+        secondary={`min: ${fmt(shear.min.value, 1)}`}
+      />
+      <Kpi
+        label="نیروی محوری"
+        value={fmt(axial.max.value, 1)}
+        unit="kN"
+        tone="var(--axial)"
+        location={`${locationText(axial.max)}${isEnvelope ? ` · ${axial.max.case}` : ''}`}
+        secondary={`min: ${fmt(axial.min.value, 1)}`}
+      />
+    </div>
+  );
+}
+
+export function ResultsPanel({
+  model,
+  full,
+  result,
+  envelope,
+  error,
+  viewSource,
+  sources,
+  diagram,
+  onDiagramChange,
+  onSelect,
+  selection,
+  onViewSourceChange,
+}: ResultsPanelProps) {
+  const [subTab, setSubTab] = useState<SubTab>('summary');
+
   if (error) {
     return (
       <div className="error-card" role="alert">
@@ -40,159 +134,511 @@ export function ResultsPanel({ model, result, error, diagram, onDiagramChange, o
       </div>
     );
   }
-  if (!result) return null;
+  if (!full) return null;
 
-  const reactions = result.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2]);
-  const eq = result.equilibrium;
+  const isEnvelope = viewSource === 'envelope' && envelope !== null;
+  const activeSummary = isEnvelope ? envelope.summary : result?.summary ?? full.primary.summary;
+  const activeResult = isEnvelope ? null : result ?? full.primary;
+  const traceSource = isEnvelope
+    ? (full.combinations[0]?.name ?? full.cases[0]?.name ?? 'D')
+    : result?.loadCase ?? full.primary.loadCase;
+
+  const reactions = activeResult
+    ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
+    : [];
 
   return (
     <>
-      <div className={`status-banner ${eq.ok ? 'is-ok' : 'is-warn'}`}>
-        <span className="status-icon">{eq.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
-        <div>
-          <div className="status-title">{eq.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}</div>
-          <div className="status-sub" dir="ltr">
-            ΣFx = {fmt(eq.sumFx, 6)} · ΣFy = {fmt(eq.sumFy, 6)} · ΣM = {fmt(eq.sumMz, 6)}
-          </div>
-        </div>
+      <div className="sub-tabs" role="tablist" aria-label="بخش‌های نتایج">
+        <button type="button" role="tab" aria-selected={subTab === 'summary'} className={subTab === 'summary' ? 'is-active' : ''} onClick={() => setSubTab('summary')}>
+          خلاصه
+        </button>
+        <button type="button" role="tab" aria-selected={subTab === 'tables'} className={subTab === 'tables' ? 'is-active' : ''} onClick={() => setSubTab('tables')}>
+          جداول
+        </button>
+        <button type="button" role="tab" aria-selected={subTab === 'envelope'} className={subTab === 'envelope' ? 'is-active' : ''} onClick={() => setSubTab('envelope')}>
+          پوش
+        </button>
+        <button type="button" role="tab" aria-selected={subTab === 'trace'} className={subTab === 'trace' ? 'is-active' : ''} onClick={() => setSubTab('trace')}>
+          مسیر محاسبه
+        </button>
       </div>
 
-      <div className="kpi-grid">
-        <Kpi label="بیشینهٔ تغییرمکان" value={fmt(result.maxDisplacement * 1000, 2)} unit="mm" tone="var(--accent)" />
-        <Kpi label="بیشینهٔ لنگر خمشی" value={fmt(result.maxMoment, 1)} unit="kN·m" tone="var(--moment)" />
-        <Kpi label="بیشینهٔ نیروی برشی" value={fmt(result.maxShear, 1)} unit="kN" tone="var(--shear)" />
-        <Kpi label="بیشینهٔ نیروی محوری" value={fmt(result.maxAxial, 1)} unit="kN" tone="var(--axial)" />
-      </div>
+      {subTab === 'summary' ? (
+        <>
+          {isEnvelope ? (
+            <div className="status-banner is-info">
+              <span className="status-icon">
+                <IconEnvelope size={15} />
+              </span>
+              <div>
+                <div className="status-title">نمای پوش (حداکثر و حداقل)</div>
+                <div className="status-sub">روی {fmtInt(envelope.sources.length)} منبع: {envelope.sources.join('، ')}</div>
+              </div>
+            </div>
+          ) : activeResult ? (
+            <div className={`status-banner ${activeResult.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
+              <span className="status-icon">{activeResult.equilibrium.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
+              <div>
+                <div className="status-title">
+                  {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}
+                </div>
+                <div className="status-sub" dir="ltr">
+                  ΣFx = {fmt(activeResult.equilibrium.sumFx, 6)} · ΣFy = {fmt(activeResult.equilibrium.sumFy, 6)} · ΣM ={' '}
+                  {fmt(activeResult.equilibrium.sumMz, 6)}
+                </div>
+              </div>
+            </div>
+          ) : null}
 
-      <section className="group">
-        <div className="group-head">
-          <h3>نمایش روی صفحه</h3>
-        </div>
-        <div className="chip-row">
-          <Toggle label="لنگر خمشی M" checked={diagram.moment} accent="var(--moment)" onChange={(v) => onDiagramChange({ ...diagram, moment: v })} />
-          <Toggle label="برش V" checked={diagram.shear} accent="var(--shear)" onChange={(v) => onDiagramChange({ ...diagram, shear: v })} />
-          <Toggle label="محوری N" checked={diagram.axial} accent="var(--axial)" onChange={(v) => onDiagramChange({ ...diagram, axial: v })} />
-          <Toggle
-            label="تغییرشکل"
-            checked={diagram.deformed}
-            accent="var(--deformed)"
-            onChange={(v) => onDiagramChange({ ...diagram, deformed: v })}
-          />
-        </div>
-      </section>
+          <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} />
 
-      <section className="group">
-        <div className="group-head">
-          <h3>واکنش‌های تکیه‌گاهی</h3>
-          <span className="group-hint">kN · kN·m</span>
-        </div>
-        {reactions.length === 0 ? (
-          <p className="note">تکیه‌گاهی تعریف نشده است.</p>
-        ) : (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>گره</th>
-                  <th>Rx</th>
-                  <th>Ry</th>
-                  <th>Mz</th>
-                </tr>
-              </thead>
-              <tbody>
-                {reactions.map((r) => (
-                  <tr
-                    key={r.node}
-                    className={selection?.kind === 'node' && selection.id === r.node ? 'is-selected' : ''}
-                    onClick={() => onSelect({ kind: 'node', id: r.node })}
-                  >
-                    <td>{fmtInt(r.node)}</td>
-                    <td dir="ltr">{fmt(r.rx, 2)}</td>
-                    <td dir="ltr">{fmt(r.ry, 2)}</td>
-                    <td dir="ltr">{fmt(r.rm, 2)}</td>
+          <section className="group">
+            <div className="group-head">
+              <h3>نمایش روی صفحه</h3>
+            </div>
+            <div className="chip-row">
+              <Toggle label="لنگر خمشی M" checked={diagram.moment} accent="var(--moment)" onChange={(v) => onDiagramChange({ ...diagram, moment: v })} />
+              <Toggle label="برش V" checked={diagram.shear} accent="var(--shear)" onChange={(v) => onDiagramChange({ ...diagram, shear: v })} />
+              <Toggle label="محوری N" checked={diagram.axial} accent="var(--axial)" onChange={(v) => onDiagramChange({ ...diagram, axial: v })} />
+              <Toggle label="تغییرشکل" checked={diagram.deformed} accent="var(--deformed)" onChange={(v) => onDiagramChange({ ...diagram, deformed: v })} />
+              <Toggle label="بارها" checked={diagram.loads} accent="var(--load)" onChange={(v) => onDiagramChange({ ...diagram, loads: v })} />
+            </div>
+          </section>
+
+          <section className="group">
+            <div className="group-head">
+              <h3>واکنش‌های تکیه‌گاهی</h3>
+              <span className="group-hint">{isEnvelope ? 'بازهٔ پوش · kN · kN·m' : 'kN · kN·m'}</span>
+            </div>
+            {isEnvelope ? (
+              envelope.reactions.length === 0 ? (
+                <p className="note">تکیه‌گاهی تعریف نشده است.</p>
+              ) : (
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>گره</th>
+                        <th>Rx بیشینه</th>
+                        <th>Rx کمینه</th>
+                        <th>Ry بیشینه</th>
+                        <th>Ry کمینه</th>
+                        <th>Mz بیشینه</th>
+                        <th>Mz کمینه</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {envelope.reactions.map((r) => (
+                        <tr key={r.node} onClick={() => onSelect({ kind: 'node', id: r.node })}>
+                          <td>{fmtInt(r.node)}</td>
+                          <td dir="ltr">{fmt(r.rxMax.value, 2)}</td>
+                          <td dir="ltr">{fmt(r.rxMin.value, 2)}</td>
+                          <td dir="ltr">{fmt(r.ryMax.value, 2)}</td>
+                          <td dir="ltr">{fmt(r.ryMin.value, 2)}</td>
+                          <td dir="ltr">{fmt(r.rmMax.value, 2)}</td>
+                          <td dir="ltr">{fmt(r.rmMin.value, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            ) : reactions.length === 0 ? (
+              <p className="note">تکیه‌گاهی تعریف نشده است.</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>گره</th>
+                      <th>Rx</th>
+                      <th>Ry</th>
+                      <th>Mz</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reactions.map((r) => (
+                      <tr
+                        key={r.node}
+                        className={selection?.kind === 'node' && selection.id === r.node ? 'is-selected' : ''}
+                        onClick={() => onSelect({ kind: 'node', id: r.node })}
+                      >
+                        <td>{fmtInt(r.node)}</td>
+                        <td dir="ltr">{fmt(r.rx, 2)}</td>
+                        <td dir="ltr">{fmt(r.ry, 2)}</td>
+                        <td dir="ltr">{fmt(r.rm, 2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <section className="group">
+            <div className="group-head">
+              <h3>حالت‌ها و ترکیب‌ها</h3>
+              <span className="group-hint">برای تغییر نما کلیک کنید</span>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table compact source-table">
+                <thead>
+                  <tr>
+                    <th>منبع</th>
+                    <th>نوع</th>
+                    <th>δ max [mm]</th>
+                    <th>M max [kN·m]</th>
+                    <th>V max [kN]</th>
+                    <th>N max [kN]</th>
+                    <th>تعادل</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+                </thead>
+                <tbody>
+                  {sources.map((src) => {
+                    const res = full.results.find((cr) => cr.name === src.name)?.result;
+                    if (!res) return null;
+                    return (
+                      <tr
+                        key={src.name}
+                        className={viewSource === src.name ? 'is-selected' : ''}
+                        onClick={() => onViewSourceChange(src.name)}
+                      >
+                        <td dir="ltr">{src.name}</td>
+                        <td>
+                          <span className={`kind-badge is-${src.kind}`}>{src.kind === 'combination' ? 'ترکیب' : 'حالت'}</span>
+                        </td>
+                        <td dir="ltr">{fmt(res.maxDisplacement * 1000, 2)}</td>
+                        <td dir="ltr">{fmt(res.maxMoment, 1)}</td>
+                        <td dir="ltr">{fmt(res.maxShear, 1)}</td>
+                        <td dir="ltr">{fmt(res.maxAxial, 1)}</td>
+                        <td>{res.equilibrium.ok ? <IconCheck size={14} /> : <IconAlert size={14} />}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {envelope ? (
+              <button
+                type="button"
+                className={`wide-btn ${viewSource === 'envelope' ? 'is-active' : ''}`}
+                onClick={() => onViewSourceChange('envelope')}
+              >
+                <IconEnvelope size={16} />
+                <span>نمای پوش روی {fmtInt(envelope.sources.length)} منبع</span>
+              </button>
+            ) : null}
+          </section>
 
-      <section className="group">
-        <div className="group-head">
-          <h3>تغییرمکان گره‌ها</h3>
-          <span className="group-hint">mm · mrad</span>
-        </div>
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>گره</th>
-                <th>ux</th>
-                <th>uy</th>
-                <th>θ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.nodes.map((n) => (
-                <tr
-                  key={n.node}
-                  className={selection?.kind === 'node' && selection.id === n.node ? 'is-selected' : ''}
-                  onClick={() => onSelect({ kind: 'node', id: n.node })}
-                >
-                  <td>{fmtInt(n.node)}</td>
-                  <td dir="ltr">{fmt(n.ux * 1000, 2)}</td>
-                  <td dir="ltr">{fmt(n.uy * 1000, 2)}</td>
-                  <td dir="ltr">{fmt(n.rz * 1000, 2)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+          <p className="note">
+            روش حل: سختی مستقیم، خطی-الاستیک ({fmtInt(model.nodes.length * 3)} درجهٔ آزادی). قرارداد علامت: کشش محوری
+            مثبت، لنگر خمشی افتادگی مثبت، برش بر اساس محور محلی عضو.
+          </p>
+        </>
+      ) : null}
 
-      <section className="group">
-        <div className="group-head">
-          <h3>نیروهای انتهایی اعضا</h3>
-          <span className="group-hint">kN · kN·m</span>
-        </div>
-        <div className="table-wrap">
-          <table className="data-table compact">
-            <thead>
-              <tr>
-                <th>عضو</th>
-                <th>N ابتدا</th>
-                <th>V ابتدا</th>
-                <th>M ابتدا</th>
-                <th>N انتها</th>
-                <th>V انتها</th>
-                <th>M انتها</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.members.map((m) => (
-                <tr
-                  key={m.element}
-                  className={selection?.kind === 'element' && selection.id === m.element ? 'is-selected' : ''}
-                  onClick={() => onSelect({ kind: 'element', id: m.element })}
-                >
-                  <td>{fmtInt(m.element)}</td>
-                  <td dir="ltr">{fmt(m.axialI, 1)}</td>
-                  <td dir="ltr">{fmt(m.shearI, 1)}</td>
-                  <td dir="ltr">{fmt(m.momentI, 1)}</td>
-                  <td dir="ltr">{fmt(m.axialJ, 1)}</td>
-                  <td dir="ltr">{fmt(m.shearJ, 1)}</td>
-                  <td dir="ltr">{fmt(m.momentJ, 1)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="note">
-          قرارداد علامت: کشش محوری مثبت، لنگر خمشی «افتادگی» مثبت، برش بر اساس محور محلی عضو. روش حل: سختی مستقیم،
-          خطی-الاستیک ({fmtInt(model.nodes.length * 3)} درجهٔ آزادی).
-        </p>
-      </section>
+      {subTab === 'tables' ? (
+        <>
+          {isEnvelope ? (
+            <>
+              <section className="group">
+                <div className="group-head">
+                  <h3>پوش تغییرمکان گره‌ها</h3>
+                  <span className="group-hint">mm · mrad</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table compact">
+                    <thead>
+                      <tr>
+                        <th>گره</th>
+                        <th>ux بیشینه</th>
+                        <th>ux کمینه</th>
+                        <th>uy بیشینه</th>
+                        <th>uy کمینه</th>
+                        <th>θ بیشینه</th>
+                        <th>θ کمینه</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {envelope.nodes.map((n) => (
+                        <tr key={n.node} onClick={() => onSelect({ kind: 'node', id: n.node })}>
+                          <td>{fmtInt(n.node)}</td>
+                          <td dir="ltr">{fmt(n.uxMax.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.uxMin.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.uyMax.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.uyMin.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.rzMax.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.rzMin.value * 1000, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+              <section className="group">
+                <div className="group-head">
+                  <h3>پوش نیروهای اعضا</h3>
+                  <span className="group-hint">kN · kN·m</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table compact">
+                    <thead>
+                      <tr>
+                        <th>عضو</th>
+                        <th>M بیشینه</th>
+                        <th>x [m]</th>
+                        <th>منبع</th>
+                        <th>M کمینه</th>
+                        <th>x [m]</th>
+                        <th>منبع</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {envelope.members.map((em) => (
+                        <tr key={em.element} onClick={() => onSelect({ kind: 'element', id: em.element })}>
+                          <td>{fmtInt(em.element)}</td>
+                          <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
+                          <td dir="ltr">{fmt(em.momentMax.x ?? 0, 2)}</td>
+                          <td dir="ltr">{em.momentMax.case}</td>
+                          <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
+                          <td dir="ltr">{fmt(em.momentMin.x ?? 0, 2)}</td>
+                          <td dir="ltr">{em.momentMin.case}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          ) : activeResult ? (
+            <>
+              <section className="group">
+                <div className="group-head">
+                  <h3>تغییرمکان گره‌ها</h3>
+                  <span className="group-hint">mm · mrad</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>گره</th>
+                        <th>ux</th>
+                        <th>uy</th>
+                        <th>θ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeResult.nodes.map((n) => (
+                        <tr
+                          key={n.node}
+                          className={selection?.kind === 'node' && selection.id === n.node ? 'is-selected' : ''}
+                          onClick={() => onSelect({ kind: 'node', id: n.node })}
+                        >
+                          <td>{fmtInt(n.node)}</td>
+                          <td dir="ltr">{fmt(n.ux * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.uy * 1000, 2)}</td>
+                          <td dir="ltr">{fmt(n.rz * 1000, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="group">
+                <div className="group-head">
+                  <h3>نیروهای انتهایی اعضا</h3>
+                  <span className="group-hint">kN · kN·m</span>
+                </div>
+                <div className="table-wrap">
+                  <table className="data-table compact">
+                    <thead>
+                      <tr>
+                        <th>عضو</th>
+                        <th>N ابتدا</th>
+                        <th>V ابتدا</th>
+                        <th>M ابتدا</th>
+                        <th>N انتها</th>
+                        <th>V انتها</th>
+                        <th>M انتها</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeResult.members.map((m) => (
+                        <tr
+                          key={m.element}
+                          className={selection?.kind === 'element' && selection.id === m.element ? 'is-selected' : ''}
+                          onClick={() => onSelect({ kind: 'element', id: m.element })}
+                        >
+                          <td>{fmtInt(m.element)}</td>
+                          <td dir="ltr">{fmt(m.axialI, 1)}</td>
+                          <td dir="ltr">{fmt(m.shearI, 1)}</td>
+                          <td dir="ltr">{fmt(m.momentI, 1)}</td>
+                          <td dir="ltr">{fmt(m.axialJ, 1)}</td>
+                          <td dir="ltr">{fmt(m.shearJ, 1)}</td>
+                          <td dir="ltr">{fmt(m.momentJ, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section className="group">
+                <div className="group-head">
+                  <h3>ایستگاه‌های عضو</h3>
+                  <span className="group-hint">
+                    {selection?.kind === 'element' ? `عضو ${fmtInt(selection.id)}` : 'یک عضو را انتخاب کنید'}
+                  </span>
+                </div>
+                {selection?.kind === 'element' ? (
+                  (() => {
+                    const member = activeResult.members.find((m) => m.element === selection.id);
+                    if (!member) return <p className="note">عضو انتخاب‌شده در این نما وجود ندارد.</p>;
+                    return (
+                      <div className="table-wrap table-tall">
+                        <table className="data-table compact">
+                          <thead>
+                            <tr>
+                              <th>x [m]</th>
+                              <th>N [kN]</th>
+                              <th>V [kN]</th>
+                              <th>M [kN·m]</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {member.stations.map((s, i) => (
+                              <tr key={i}>
+                                <td dir="ltr">{fmt(s.x, 3)}</td>
+                                <td dir="ltr">{fmt(s.axial, 2)}</td>
+                                <td dir="ltr">{fmt(s.shear, 2)}</td>
+                                <td dir="ltr">{fmt(s.moment, 2)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <p className="note">برای مشاهدهٔ جدول N، V و M در طول عضو، آن را روی صفحه یا از جدول بالا انتخاب کنید.</p>
+                )}
+              </section>
+            </>
+          ) : null}
+        </>
+      ) : null}
+
+      {subTab === 'envelope' ? (
+        envelope ? (
+          <>
+            <div className="status-banner is-info">
+              <span className="status-icon">
+                <IconEnvelope size={15} />
+              </span>
+              <div>
+                <div className="status-title">پوش نتایج</div>
+                <div className="status-sub">
+                  منابع: {envelope.sources.join('، ')} — {full.combinations.length > 0 ? 'ترکیب‌های بار' : 'حالت‌های بار'}
+                </div>
+              </div>
+            </div>
+            <section className="group">
+              <div className="group-head">
+                <h3>حداکثر و حداقل‌های پوش</h3>
+                <span className="group-hint">با منبع حاکم</span>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>کمیت</th>
+                      <th>بیشینه</th>
+                      <th>موقعیت</th>
+                      <th>منبع</th>
+                      <th>کمینه</th>
+                      <th>موقعیت</th>
+                      <th>منبع</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(
+                      [
+                        ['لنگر M [kN·m]', envelope.summary.moment, 2],
+                        ['برش V [kN]', envelope.summary.shear, 2],
+                        ['محوری N [kN]', envelope.summary.axial, 2],
+                        ['ux [mm]', envelope.summary.ux, 3],
+                        ['uy [mm]', envelope.summary.uy, 3],
+                        ['θ [mrad]', envelope.summary.rz, 3],
+                        ['Rx [kN]', envelope.summary.rx, 2],
+                        ['Ry [kN]', envelope.summary.ry, 2],
+                        ['Mz [kN·m]', envelope.summary.rm, 2],
+                      ] as Array<[string, Range, number]>
+                    ).map(([label, range, digits]) => (
+                      <tr key={label}>
+                        <td>{label}</td>
+                        <td dir="ltr">{fmt(range.max.value, digits)}</td>
+                        <td className="loc-cell">{locationText(range.max)}</td>
+                        <td dir="ltr">{range.max.case}</td>
+                        <td dir="ltr">{fmt(range.min.value, digits)}</td>
+                        <td className="loc-cell">{locationText(range.min)}</td>
+                        <td dir="ltr">{range.min.case}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="note">
+                بیشینهٔ تغییرمکان: {fmt(envelope.summary.displacement.value * 1000, 2)} mm در{' '}
+                {locationText(envelope.summary.displacement)} (منبع {envelope.summary.displacement.case}).
+              </p>
+            </section>
+            <section className="group">
+              <div className="group-head">
+                <h3>پوش اعضا</h3>
+                <span className="group-hint">M · V · N</span>
+              </div>
+              <div className="table-wrap">
+                <table className="data-table compact">
+                  <thead>
+                    <tr>
+                      <th>عضو</th>
+                      <th>M بیشینه</th>
+                      <th>M کمینه</th>
+                      <th>V بیشینه</th>
+                      <th>V کمینه</th>
+                      <th>N بیشینه</th>
+                      <th>N کمینه</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {envelope.members.map((em) => (
+                      <tr
+                        key={em.element}
+                        className={selection?.kind === 'element' && selection.id === em.element ? 'is-selected' : ''}
+                        onClick={() => onSelect({ kind: 'element', id: em.element })}
+                      >
+                        <td>{fmtInt(em.element)}</td>
+                        <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.shearMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.shearMin.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.axialMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.axialMin.value, 2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        ) : (
+          <p className="note">پوشی در دسترس نیست.</p>
+        )
+      ) : null}
+
+      {subTab === 'trace' ? <TracePanel model={model} source={traceSource} /> : null}
     </>
   );
 }

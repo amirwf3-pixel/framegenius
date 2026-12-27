@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
 import { fmt, fmtInt } from '../lib/format';
-import type { AnalysisResult, FModel } from '../solver/types';
+import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
 import { IconClose, IconPrint, Logo } from './Icons';
 
 interface ReportModalProps {
   model: FModel;
+  full: FullAnalysis | null;
   result: AnalysisResult | null;
+  envelope: Envelope | null;
+  viewSource: string;
   error: string | null;
   svgMarkup: string | null;
   onClose: () => void;
@@ -19,7 +22,28 @@ function persianDate(): string {
   }
 }
 
-export function ReportModal({ model, result, error, svgMarkup, onClose }: ReportModalProps) {
+function loc(e: Extreme): string {
+  if (e.element !== null) return `عضو ${fmtInt(e.element)}${e.x !== null ? ` در x=${fmt(e.x, 2)} m` : ''}`;
+  if (e.node !== null) return `گرهٔ ${fmtInt(e.node)}`;
+  return '—';
+}
+
+function rangeRow(label: string, unit: string, range: Range, digits = 2) {
+  return (
+    <tr key={label}>
+      <td>{label}</td>
+      <td dir="ltr">{fmt(range.max.value, digits)}</td>
+      <td>{loc(range.max)}</td>
+      <td dir="ltr">{range.max.case}</td>
+      <td dir="ltr">{fmt(range.min.value, digits)}</td>
+      <td>{loc(range.min)}</td>
+      <td dir="ltr">{range.min.case}</td>
+      <td dir="ltr">{unit}</td>
+    </tr>
+  );
+}
+
+export function ReportModal({ model, full, result, envelope, viewSource, error, svgMarkup, onClose }: ReportModalProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -28,7 +52,13 @@ export function ReportModal({ model, result, error, svgMarkup, onClose }: Report
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const reactions = result ? result.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2]) : [];
+  const isEnvelope = viewSource === 'envelope' && envelope !== null;
+  const activeResult = isEnvelope ? null : result ?? full?.primary ?? null;
+  const summary = isEnvelope ? envelope.summary : activeResult?.summary ?? null;
+  const reactions = activeResult
+    ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
+    : [];
+  const sources = full?.results ?? [];
 
   return (
     <div className="report-overlay" role="dialog" aria-modal="true" aria-label="گزارش تحلیل">
@@ -65,131 +95,251 @@ export function ReportModal({ model, result, error, svgMarkup, onClose }: Report
 
         {error ? (
           <div className="sheet-error">تحلیل انجام نشد: {error}</div>
-        ) : result ? (
+        ) : activeResult || isEnvelope ? (
           <>
             <section className="sheet-section">
-              <h2>خلاصهٔ نتایج</h2>
-              <div className="sheet-kpis">
-                <div>
-                  <span>بیشینهٔ تغییرمکان</span>
-                  <strong dir="ltr">{fmt(result.maxDisplacement * 1000, 2)} mm</strong>
-                </div>
-                <div>
-                  <span>بیشینهٔ لنگر خمشی</span>
-                  <strong dir="ltr">{fmt(result.maxMoment, 2)} kN·m</strong>
-                </div>
-                <div>
-                  <span>بیشینهٔ برش</span>
-                  <strong dir="ltr">{fmt(result.maxShear, 2)} kN</strong>
-                </div>
-                <div>
-                  <span>بیشینهٔ محوری</span>
-                  <strong dir="ltr">{fmt(result.maxAxial, 2)} kN</strong>
-                </div>
-              </div>
-              <p className={`sheet-eq ${result.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
-                {result.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'} —
-                <span dir="ltr">
-                  {' '}
-                  ΣFx = {fmt(result.equilibrium.sumFx, 6)} kN · ΣFy = {fmt(result.equilibrium.sumFy, 6)} kN · ΣM ={' '}
-                  {fmt(result.equilibrium.sumMz, 6)} kN·m
-                </span>
-              </p>
+              <h2>خلاصهٔ نتایج {isEnvelope ? '(نمای پوش)' : `— ${activeResult?.loadCase ?? ''}`}</h2>
+              {summary ? (
+                <>
+                  <div className="sheet-kpis">
+                    <div>
+                      <span>بیشینهٔ تغییرمکان</span>
+                      <strong dir="ltr">{fmt(summary.displacement.value * 1000, 2)} mm</strong>
+                      <small>{loc(summary.displacement)}</small>
+                    </div>
+                    <div>
+                      <span>بیشینهٔ لنگر خمشی</span>
+                      <strong dir="ltr">{fmt(summary.moment.max.value, 2)} kN·m</strong>
+                      <small>{loc(summary.moment.max)}</small>
+                    </div>
+                    <div>
+                      <span>بیشینهٔ برش</span>
+                      <strong dir="ltr">{fmt(summary.shear.max.value, 2)} kN</strong>
+                      <small>{loc(summary.shear.max)}</small>
+                    </div>
+                    <div>
+                      <span>بیشینهٔ محوری</span>
+                      <strong dir="ltr">{fmt(summary.axial.max.value, 2)} kN</strong>
+                      <small>{loc(summary.axial.max)}</small>
+                    </div>
+                  </div>
+                  <table className="sheet-table">
+                    <thead>
+                      <tr>
+                        <th>کمیت</th>
+                        <th>بیشینه</th>
+                        <th>موقعیت بیشینه</th>
+                        <th>منبع</th>
+                        <th>کمینه</th>
+                        <th>موقعیت کمینه</th>
+                        <th>منبع</th>
+                        <th>واحد</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, 2)}
+                      {rangeRow('برش V', 'kN', summary.shear, 2)}
+                      {rangeRow('محوری N', 'kN', summary.axial, 2)}
+                      {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, 3)}
+                      {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, 3)}
+                      {rangeRow('دوران θ', 'mrad', { max: { ...summary.rz.max, value: summary.rz.max.value * 1000 }, min: { ...summary.rz.min, value: summary.rz.min.value * 1000 } }, 3)}
+                      {rangeRow('واکنش Rx', 'kN', summary.rx, 2)}
+                      {rangeRow('واکنش Ry', 'kN', summary.ry, 2)}
+                      {rangeRow('واکنش Mz', 'kN·m', summary.rm, 2)}
+                    </tbody>
+                  </table>
+                </>
+              ) : null}
+              {activeResult ? (
+                <p className={`sheet-eq ${activeResult.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
+                  {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'} —
+                  <span dir="ltr">
+                    {' '}
+                    ΣFx = {fmt(activeResult.equilibrium.sumFx, 6)} kN · ΣFy = {fmt(activeResult.equilibrium.sumFy, 6)} kN · ΣM ={' '}
+                    {fmt(activeResult.equilibrium.sumMz, 6)} kN·m
+                  </span>
+                </p>
+              ) : (
+                <p className="sheet-muted">
+                  پوش روی {fmtInt(envelope?.sources.length ?? 0)} منبع: {envelope?.sources.join('، ')}
+                </p>
+              )}
               <p className="sheet-meta">
                 تعداد گره‌ها: {fmtInt(model.nodes.length)} · تعداد اعضا: {fmtInt(model.elements.length)} · درجات آزادی:{' '}
-                {fmtInt(model.nodes.length * 3)} · تعداد ایستگاه‌های نمودار در هر عضو: {fmtInt(result.members[0]?.stations.length ?? 0)}
+                {fmtInt(model.nodes.length * 3)} · حالت‌های بار: {fmtInt(full?.cases.length ?? 1)} · ترکیب‌ها:{' '}
+                {fmtInt(full?.combinations.length ?? 0)}
               </p>
             </section>
 
-            <section className="sheet-section">
-              <h2>واکنش‌های تکیه‌گاهی</h2>
-              {reactions.length === 0 ? (
-                <p className="sheet-muted">تکیه‌گاهی تعریف نشده است.</p>
-              ) : (
+            {sources.length > 1 ? (
+              <section className="sheet-section">
+                <h2>حالت‌ها و ترکیب‌های بار</h2>
                 <table className="sheet-table">
                   <thead>
                     <tr>
-                      <th>گره</th>
-                      <th>Rx [kN]</th>
-                      <th>Ry [kN]</th>
-                      <th>Mz [kN·m]</th>
+                      <th>منبع</th>
+                      <th>نوع</th>
+                      <th>ضرایب</th>
+                      <th>δ max [mm]</th>
+                      <th>M max [kN·m]</th>
+                      <th>V max [kN]</th>
+                      <th>N max [kN]</th>
+                      <th>تعادل</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {reactions.map((r) => (
-                      <tr key={r.node}>
-                        <td>{fmtInt(r.node)}</td>
-                        <td dir="ltr">{fmt(r.rx, 3)}</td>
-                        <td dir="ltr">{fmt(r.ry, 3)}</td>
-                        <td dir="ltr">{fmt(r.rm, 3)}</td>
+                    {sources.map((cr) => (
+                      <tr key={cr.name}>
+                        <td dir="ltr">{cr.name}</td>
+                        <td>{cr.kind === 'combination' ? 'ترکیب' : 'حالت'}</td>
+                        <td dir="ltr">{cr.factors.map(([n, f]) => `${f}${n}`).join(' + ')}</td>
+                        <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, 2)}</td>
+                        <td dir="ltr">{fmt(cr.result.maxMoment, 2)}</td>
+                        <td dir="ltr">{fmt(cr.result.maxShear, 2)}</td>
+                        <td dir="ltr">{fmt(cr.result.maxAxial, 2)}</td>
+                        <td>{cr.result.equilibrium.ok ? 'برقرار' : 'هشدار'}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              )}
-            </section>
+              </section>
+            ) : null}
 
-            <section className="sheet-section">
-              <h2>تغییرمکان گره‌ها</h2>
-              <table className="sheet-table">
-                <thead>
-                  <tr>
-                    <th>گره</th>
-                    <th>ux [mm]</th>
-                    <th>uy [mm]</th>
-                    <th>θ [mrad]</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.nodes.map((n) => (
-                    <tr key={n.node}>
-                      <td>{fmtInt(n.node)}</td>
-                      <td dir="ltr">{fmt(n.ux * 1000, 3)}</td>
-                      <td dir="ltr">{fmt(n.uy * 1000, 3)}</td>
-                      <td dir="ltr">{fmt(n.rz * 1000, 3)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </section>
+            {activeResult ? (
+              <>
+                <section className="sheet-section">
+                  <h2>واکنش‌های تکیه‌گاهی</h2>
+                  {reactions.length === 0 ? (
+                    <p className="sheet-muted">تکیه‌گاهی تعریف نشده است.</p>
+                  ) : (
+                    <table className="sheet-table">
+                      <thead>
+                        <tr>
+                          <th>گره</th>
+                          <th>Rx [kN]</th>
+                          <th>Ry [kN]</th>
+                          <th>Mz [kN·m]</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {reactions.map((r) => (
+                          <tr key={r.node}>
+                            <td>{fmtInt(r.node)}</td>
+                            <td dir="ltr">{fmt(r.rx, 3)}</td>
+                            <td dir="ltr">{fmt(r.ry, 3)}</td>
+                            <td dir="ltr">{fmt(r.rm, 3)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
 
-            <section className="sheet-section">
-              <h2>نیروهای انتهایی اعضا</h2>
-              <table className="sheet-table">
-                <thead>
-                  <tr>
-                    <th>عضو</th>
-                    <th>نوع</th>
-                    <th>L [m]</th>
-                    <th>N ابتدا</th>
-                    <th>V ابتدا</th>
-                    <th>M ابتدا</th>
-                    <th>N انتها</th>
-                    <th>V انتها</th>
-                    <th>M انتها</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {result.members.map((m) => (
-                    <tr key={m.element}>
-                      <td>{fmtInt(m.element)}</td>
-                      <td>{m.kind === 'frame' ? 'قاب' : 'خرپا'}</td>
-                      <td dir="ltr">{fmt(m.length, 2)}</td>
-                      <td dir="ltr">{fmt(m.axialI, 2)}</td>
-                      <td dir="ltr">{fmt(m.shearI, 2)}</td>
-                      <td dir="ltr">{fmt(m.momentI, 2)}</td>
-                      <td dir="ltr">{fmt(m.axialJ, 2)}</td>
-                      <td dir="ltr">{fmt(m.shearJ, 2)}</td>
-                      <td dir="ltr">{fmt(m.momentJ, 2)}</td>
+                <section className="sheet-section">
+                  <h2>تغییرمکان گره‌ها</h2>
+                  <table className="sheet-table">
+                    <thead>
+                      <tr>
+                        <th>گره</th>
+                        <th>ux [mm]</th>
+                        <th>uy [mm]</th>
+                        <th>θ [mrad]</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeResult.nodes.map((n) => (
+                        <tr key={n.node}>
+                          <td>{fmtInt(n.node)}</td>
+                          <td dir="ltr">{fmt(n.ux * 1000, 3)}</td>
+                          <td dir="ltr">{fmt(n.uy * 1000, 3)}</td>
+                          <td dir="ltr">{fmt(n.rz * 1000, 3)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+
+                <section className="sheet-section">
+                  <h2>نیروهای انتهایی اعضا</h2>
+                  <table className="sheet-table">
+                    <thead>
+                      <tr>
+                        <th>عضو</th>
+                        <th>نوع</th>
+                        <th>L [m]</th>
+                        <th>N ابتدا</th>
+                        <th>V ابتدا</th>
+                        <th>M ابتدا</th>
+                        <th>N انتها</th>
+                        <th>V انتها</th>
+                        <th>M انتها</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeResult.members.map((m) => (
+                        <tr key={m.element}>
+                          <td>{fmtInt(m.element)}</td>
+                          <td>{m.kind === 'frame' ? 'قاب' : 'خرپا'}</td>
+                          <td dir="ltr">{fmt(m.length, 2)}</td>
+                          <td dir="ltr">{fmt(m.axialI, 2)}</td>
+                          <td dir="ltr">{fmt(m.shearI, 2)}</td>
+                          <td dir="ltr">{fmt(m.momentI, 2)}</td>
+                          <td dir="ltr">{fmt(m.axialJ, 2)}</td>
+                          <td dir="ltr">{fmt(m.shearJ, 2)}</td>
+                          <td dir="ltr">{fmt(m.momentJ, 2)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              </>
+            ) : null}
+
+            {envelope ? (
+              <section className="sheet-section">
+                <h2>پوش اعضا (حداکثر و حداقل)</h2>
+                <table className="sheet-table">
+                  <thead>
+                    <tr>
+                      <th>عضو</th>
+                      <th>M max [kN·m]</th>
+                      <th>x [m]</th>
+                      <th>منبع</th>
+                      <th>M min [kN·m]</th>
+                      <th>x [m]</th>
+                      <th>منبع</th>
+                      <th>V max</th>
+                      <th>V min</th>
+                      <th>N max</th>
+                      <th>N min</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="sheet-muted">
-                واحدها: نیرو kN، طول m، لنگر kN·m. قرارداد علامت: کشش محوری مثبت، لنگر خمشی افتادگی مثبت. روش حل:
-                سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
-              </p>
-            </section>
+                  </thead>
+                  <tbody>
+                    {envelope.members.map((em) => (
+                      <tr key={em.element}>
+                        <td>{fmtInt(em.element)}</td>
+                        <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.momentMax.x ?? 0, 2)}</td>
+                        <td dir="ltr">{em.momentMax.case}</td>
+                        <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.momentMin.x ?? 0, 2)}</td>
+                        <td dir="ltr">{em.momentMin.case}</td>
+                        <td dir="ltr">{fmt(em.shearMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.shearMin.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.axialMax.value, 2)}</td>
+                        <td dir="ltr">{fmt(em.axialMin.value, 2)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            ) : null}
+
+            <p className="sheet-muted">
+              واحدها: نیرو kN، طول m، لنگر kN·m، تنش MPa، جابه‌جایی mm. قرارداد علامت: کشش محوری مثبت، لنگر خمشی
+              افتادگی مثبت، برش بر اساس محور محلی عضو. روش حل: سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
+              ترکیب‌ها با جمع خطی نتایج حالت‌ها ساخته می‌شوند.
+            </p>
           </>
         ) : (
           <p className="sheet-muted">هنوز مدلی تحلیل نشده است.</p>

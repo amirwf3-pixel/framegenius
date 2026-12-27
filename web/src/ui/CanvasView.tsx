@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { clamp, fmt, fmtInt } from '../lib/format';
+import { loadCaseOf } from '../solver/analyze';
 import { deformedCurve } from '../solver/deformed';
-import type { AnalysisResult, FModel, FSupport } from '../solver/types';
+import type { AnalysisResult, Envelope, FDistributedLoad, FModel, FSupport } from '../solver/types';
 import {
   bbox,
   patchNode,
@@ -11,7 +12,7 @@ import {
   type MemberDefaults,
   type Selection,
 } from '../model/modelUtils';
-import { IconCursor, IconFit, IconMember, IconMinus, IconNodeAdd, IconPlus } from './Icons';
+import { IconCursor, IconEnvelope, IconFit, IconLayers, IconMember, IconMinus, IconNodeAdd, IconPlus } from './Icons';
 
 export type Tool = 'select' | 'node' | 'element';
 
@@ -20,6 +21,13 @@ export interface DiagramState {
   shear: boolean;
   axial: boolean;
   deformed: boolean;
+  loads: boolean;
+}
+
+export interface ViewSource {
+  name: string;
+  kind: 'case' | 'combination';
+  factors: Array<[string, number]>;
 }
 
 type DiagramKind = 'moment' | 'shear' | 'axial';
@@ -27,6 +35,7 @@ type DiagramKind = 'moment' | 'shear' | 'axial';
 interface CanvasViewProps {
   model: FModel;
   result: AnalysisResult | null;
+  envelope: Envelope | null;
   error: string | null;
   selection: Selection;
   onSelect: (selection: Selection) => void;
@@ -37,6 +46,10 @@ interface CanvasViewProps {
   onModelChange: (next: FModel, record: boolean) => void;
   fitKey: number;
   svgRef: RefObject<SVGSVGElement | null>;
+  sources: ViewSource[];
+  viewSource: string;
+  onViewSourceChange: (value: string) => void;
+  loadFactors: Record<string, number>;
 }
 
 interface View {
@@ -108,11 +121,16 @@ function Arrow({
   const w = head * 0.4;
   return (
     <g>
-      <line x1={x1} y1={y1} x2={x2 - ux * head * 0.6} y2={y2 - uy * head * 0.6} stroke={color} strokeWidth={width} strokeLinecap="round" />
-      <polygon
-        points={`${x2},${y2} ${bx + px * w},${by + py * w} ${bx - px * w},${by - py * w}`}
-        fill={color}
+      <line
+        x1={x1}
+        y1={y1}
+        x2={x2 - ux * head * 0.6}
+        y2={y2 - uy * head * 0.6}
+        stroke={color}
+        strokeWidth={width}
+        strokeLinecap="round"
       />
+      <polygon points={`${x2},${y2} ${bx + px * w},${by + py * w} ${bx - px * w},${by - py * w}`} fill={color} />
     </g>
   );
 }
@@ -121,12 +139,11 @@ function MomentArrow({ x, y, value }: { x: number; y: number; value: number }) {
   const r = 16;
   const sweep = Math.PI * 1.45;
   const a0 = Math.PI / 3;
-  const dir = value > 0 ? 1 : -1; // positive (ccw) => decreasing screen angle
+  const dir = value > 0 ? 1 : -1;
   const a1 = a0 - dir * sweep;
   const p0 = { x: x + r * Math.cos(a0), y: y + r * Math.sin(a0) };
   const p1 = { x: x + r * Math.cos(a1), y: y + r * Math.sin(a1) };
   const arcSweep = dir > 0 ? 0 : 1;
-  // tangent at the arrow tip
   const tx = dir > 0 ? Math.sin(a1) : -Math.sin(a1);
   const ty = dir > 0 ? -Math.cos(a1) : Math.cos(a1);
   const size = 7;
@@ -151,6 +168,7 @@ function MomentArrow({ x, y, value }: { x: number; y: number; value: number }) {
 }
 
 function SupportGlyph({ x, y, sup }: { x: number; y: number; sup: FSupport }) {
+  const angle = sup.angle ?? 0;
   const hatches = (count: number, x0: number, y0: number, len: number, vertical = false) => {
     const step = len / (count - 1);
     return Array.from({ length: count }, (_, idx) => {
@@ -163,55 +181,100 @@ function SupportGlyph({ x, y, sup }: { x: number; y: number; sup: FSupport }) {
     });
   };
 
+  let glyph: React.ReactNode;
   if (sup.ux && sup.uy && sup.rz) {
-    return (
-      <g className="support">
-        <line x1={x - 12} y1={y + 6} x2={x + 12} y2={y + 6} strokeWidth={2} />
-        {hatches(6, x, y + 6, 24)}
-      </g>
+    glyph = (
+      <>
+        <line x1={-12} y1={6} x2={12} y2={6} strokeWidth={2} />
+        {hatches(6, 0, 6, 24)}
+      </>
     );
-  }
-  if (sup.ux && sup.uy) {
-    return (
-      <g className="support">
-        <path d={`M ${x} ${y + 5} L ${x - 9} ${y + 18} L ${x + 9} ${y + 18} Z`} fill="var(--panel)" />
-        <line x1={x - 14} y1={y + 18} x2={x + 14} y2={y + 18} strokeWidth={1.6} />
-        {hatches(6, x, y + 18, 28)}
-      </g>
+  } else if (sup.ux && sup.uy) {
+    glyph = (
+      <>
+        <path d="M 0 5 L -9 18 L 9 18 Z" fill="var(--panel)" />
+        <line x1={-14} y1={18} x2={14} y2={18} strokeWidth={1.6} />
+        {hatches(6, 0, 18, 28)}
+      </>
     );
-  }
-  if (!sup.ux && sup.uy) {
-    return (
-      <g className="support">
-        <path d={`M ${x} ${y + 5} L ${x - 9} ${y + 16} L ${x + 9} ${y + 16} Z`} fill="var(--panel)" />
-        <circle cx={x - 5} cy={y + 20.5} r={3.2} fill="var(--panel)" />
-        <circle cx={x + 5} cy={y + 20.5} r={3.2} fill="var(--panel)" />
-        <line x1={x - 14} y1={y + 25} x2={x + 14} y2={y + 25} strokeWidth={1.6} />
-        {hatches(6, x, y + 25, 28)}
-      </g>
+  } else if (!sup.ux && sup.uy) {
+    glyph = (
+      <>
+        <path d="M 0 5 L -9 16 L 9 16 Z" fill="var(--panel)" />
+        <circle cx={-5} cy={20.5} r={3.2} fill="var(--panel)" />
+        <circle cx={5} cy={20.5} r={3.2} fill="var(--panel)" />
+        <line x1={-14} y1={25} x2={14} y2={25} strokeWidth={1.6} />
+        {hatches(6, 0, 25, 28)}
+      </>
     );
-  }
-  if (sup.ux && !sup.uy) {
-    return (
-      <g className="support">
-        <path d={`M ${x - 5} ${y} L ${x - 18} ${y - 9} L ${x - 18} ${y + 9} Z`} fill="var(--panel)" />
-        <circle cx={x - 22.5} cy={y - 5} r={3.2} fill="var(--panel)" />
-        <circle cx={x - 22.5} cy={y + 5} r={3.2} fill="var(--panel)" />
-        <line x1={x - 27} y1={y - 14} x2={x - 27} y2={y + 14} strokeWidth={1.6} />
-        {hatches(6, x - 27, y, 28, true)}
-      </g>
+  } else if (sup.ux && !sup.uy) {
+    glyph = (
+      <>
+        <path d="M -5 0 L -18 -9 L -18 9 Z" fill="var(--panel)" />
+        <circle cx={-22.5} cy={-5} r={3.2} fill="var(--panel)" />
+        <circle cx={-22.5} cy={5} r={3.2} fill="var(--panel)" />
+        <line x1={-27} y1={-14} x2={-27} y2={14} strokeWidth={1.6} />
+        {hatches(6, -27, 0, 28, true)}
+      </>
     );
+  } else {
+    glyph = <circle cx={0} cy={0} r={10} strokeDasharray="3 3" />;
   }
+
+  const settleUx = sup.settle_ux ?? 0;
+  const settleUy = sup.settle_uy ?? 0;
+  const settleRz = sup.settle_rz ?? 0;
+  const hasSettle = Math.abs(settleUx) > 1e-12 || Math.abs(settleUy) > 1e-12 || Math.abs(settleRz) > 1e-12;
+
   return (
     <g className="support">
-      <circle cx={x} cy={y} r={10} strokeDasharray="3 3" />
+      <g transform={`translate(${x} ${y}) rotate(${-angle})`}>{glyph}</g>
+      {Math.abs(angle) > 1e-9 ? (
+        <g transform={`translate(${x} ${y})`}>
+          <line x1={0} y1={0} x2={Math.cos((angle * Math.PI) / 180) * 26} y2={-Math.sin((angle * Math.PI) / 180) * 26} className="support-axis" />
+          <text x={Math.cos((angle * Math.PI) / 180) * 30} y={-Math.sin((angle * Math.PI) / 180) * 30 + 4} textAnchor="middle" className="support-angle-label">
+            {fmt(angle, 0)}°
+          </text>
+        </g>
+      ) : null}
+      {hasSettle ? (
+        <g transform={`translate(${x} ${y})`} className="settle-mark">
+          <line x1={18} y1={-4} x2={18} y2={14} strokeWidth={1.6} />
+          <polygon points="18,18 13.5,10 22.5,10" fill="var(--settle)" />
+          <text x={26} y={10} textAnchor="start" className="settle-label">
+            {Math.abs(settleUy) > 1e-12
+              ? `Δ ${fmt(Math.abs(settleUy) * 1000, 1)} mm`
+              : Math.abs(settleUx) > 1e-12
+                ? `Δx ${fmt(Math.abs(settleUx) * 1000, 1)} mm`
+                : `θ ${fmt(Math.abs(settleRz) * 1000, 2)} mrad`}
+          </text>
+        </g>
+      ) : null}
     </g>
   );
+}
+
+function globalDistEnds(dl: FDistributedLoad, c: number, s: number): [[number, number], [number, number]] {
+  const wx1 = dl.wx;
+  const wy1 = dl.wy;
+  const wx2 = dl.wx2 ?? dl.wx;
+  const wy2 = dl.wy2 ?? dl.wy;
+  if ((dl.axes ?? 'global') === 'local') {
+    return [
+      [c * wx1 - s * wy1, s * wx1 + c * wy1],
+      [c * wx2 - s * wy2, s * wx2 + c * wy2],
+    ];
+  }
+  return [
+    [wx1, wy1],
+    [wx2, wy2],
+  ];
 }
 
 export function CanvasView({
   model,
   result,
+  envelope,
   error,
   selection,
   onSelect,
@@ -222,6 +285,10 @@ export function CanvasView({
   onModelChange,
   fitKey,
   svgRef,
+  sources,
+  viewSource,
+  onViewSourceChange,
+  loadFactors,
 }: CanvasViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -388,7 +455,6 @@ export function CanvasView({
       return;
     }
 
-    // select tool
     const nodeId = hitNode(pt.x, pt.y);
     if (nodeId !== null) {
       onSelect({ kind: 'node', id: nodeId });
@@ -496,7 +562,22 @@ export function CanvasView({
 
   // diagrams
   const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
-  if (result) {
+  if (envelope) {
+    for (const kind of ['moment', 'shear', 'axial'] as const) {
+      if (!diagram[kind]) continue;
+      let maxAbs = 0;
+      for (const em of envelope.members) {
+        for (const s of em.stations) {
+          maxAbs = Math.max(
+            maxAbs,
+            Math.abs(kind === 'moment' ? s.momentMax : kind === 'shear' ? s.shearMax : s.axialMax),
+            Math.abs(kind === 'moment' ? s.momentMin : kind === 'shear' ? s.shearMin : s.axialMin),
+          );
+        }
+      }
+      if (maxAbs > 1e-9) activeDiagrams.push({ kind, max: maxAbs });
+    }
+  } else if (result) {
     if (diagram.moment && result.maxMoment > 1e-9) activeDiagrams.push({ kind: 'moment', max: result.maxMoment });
     if (diagram.shear && result.maxShear > 1e-9) activeDiagrams.push({ kind: 'shear', max: result.maxShear });
     if (diagram.axial && result.maxAxial > 1e-9) activeDiagrams.push({ kind: 'axial', max: result.maxAxial });
@@ -504,71 +585,131 @@ export function CanvasView({
   const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
   const diagramGap = 26;
 
-  const diagramNodes = result
-    ? activeDiagrams.map((d, di) => {
+  const diagramNodes = (() => {
+    if (envelope) {
+      return activeDiagrams.map((d, di) => {
         const base = di * (ampMax + diagramGap);
         const paths: React.ReactNode[] = [];
-        for (const member of result.members) {
-          if (member.kind === 'truss' && d.kind !== 'axial') continue;
-          const el = elementsById.get(member.element);
+        for (const em of envelope.members) {
+          const el = elementsById.get(em.element);
           if (!el) continue;
           const a = nodesById.get(el.i);
           const b = nodesById.get(el.j);
           if (!a || !b) continue;
           const pa = toS(a.x, a.y);
           const pb = toS(b.x, b.y);
-          const perp = { x: -Math.sin(member.angle), y: -Math.cos(member.angle) };
-          const valueOf = (s: { axial: number; shear: number; moment: number }) =>
-            d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
+          const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+          const perp = { x: -(pb.y - pa.y) / len, y: (pb.x - pa.x) / len };
+          const maxPts: P[] = [];
+          const minPts: P[] = [];
           let peak = 0;
-          let peakStation = member.stations[0];
-          for (const s of member.stations) {
-            if (Math.abs(valueOf(s)) > Math.abs(peak)) {
-              peak = valueOf(s);
-              peakStation = s;
+          let peakX = 0;
+          for (const s of em.stations) {
+            const t = s.x / em.length;
+            const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
+            const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
+            const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
+            const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
+            maxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
+            minPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
+            if (Math.abs(vmax) > Math.abs(peak)) {
+              peak = vmax;
+              peakX = s.x;
+            }
+            if (Math.abs(vmin) > Math.abs(peak)) {
+              peak = vmin;
+              peakX = s.x;
             }
           }
           if (Math.abs(peak) < 1e-12) continue;
-          const pts = member.stations.map((s) => {
-            const t = s.x / member.length;
-            const ord = base + (valueOf(s) / d.max) * ampMax;
-            return {
-              x: pa.x + (pb.x - pa.x) * t + perp.x * ord,
-              y: pa.y + (pb.y - pa.y) * t + perp.y * ord,
-            };
-          });
-          const baseA = { x: pa.x + perp.x * base, y: pa.y + perp.y * base };
-          const baseB = { x: pb.x + perp.x * base, y: pb.y + perp.y * base };
+          const color = DIAGRAM_COLORS[d.kind];
           const poly = [
-            `M ${baseA.x} ${baseA.y}`,
-            ...pts.map((p) => `L ${p.x} ${p.y}`),
-            `L ${baseB.x} ${baseB.y}`,
+            ...maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`),
+            ...[...minPts].reverse().map((p) => `L ${p.x} ${p.y}`),
             'Z',
           ].join(' ');
-          const curve = [`M ${baseA.x} ${baseA.y}`, ...pts.map((p) => `L ${p.x} ${p.y}`), `L ${baseB.x} ${baseB.y}`].join(' ');
-          const color = DIAGRAM_COLORS[d.kind];
+          const lineMax = maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const lineMin = minPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const t = peakX / em.length;
+          const lx = pa.x + (pb.x - pa.x) * t + perp.x * (base + (peak / d.max) * ampMax + 9);
+          const ly = pa.y + (pb.y - pa.y) * t + perp.y * (base + (peak / d.max) * ampMax + 9);
           paths.push(
-            <g key={`${d.kind}-${member.element}`}>
-              {base > 0 ? <line x1={baseA.x} y1={baseA.y} x2={baseB.x} y2={baseB.y} stroke={color} strokeWidth={1} opacity={0.45} /> : null}
-              <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
-              <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
-              {(() => {
-                const t = peakStation.x / member.length;
-                const ord = base + (peak / d.max) * ampMax;
-                const lx = pa.x + (pb.x - pa.x) * t + perp.x * (ord + 9);
-                const ly = pa.y + (pb.y - pa.y) * t + perp.y * (ord + 9);
-                return (
-                  <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
-                    {fmt(peak, 1)}
-                  </text>
-                );
-              })()}
+            <g key={`env-${d.kind}-${em.element}`}>
+              <path d={poly} fill={color} fillOpacity={0.12} stroke="none" />
+              <path d={lineMax} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+              <path d={lineMin} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" strokeDasharray="5 3" />
+              <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
+                {fmt(peak, 1)}
+              </text>
             </g>,
           );
         }
         return <g key={d.kind}>{paths}</g>;
-      })
-    : null;
+      });
+    }
+    if (!result) return null;
+    return activeDiagrams.map((d, di) => {
+      const base = di * (ampMax + diagramGap);
+      const paths: React.ReactNode[] = [];
+      for (const member of result.members) {
+        if (member.kind === 'truss' && d.kind !== 'axial') continue;
+        const el = elementsById.get(member.element);
+        if (!el) continue;
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) continue;
+        const pa = toS(a.x, a.y);
+        const pb = toS(b.x, b.y);
+        const perp = { x: Math.sin(member.angle), y: Math.cos(member.angle) };
+        const valueOf = (s: { axial: number; shear: number; moment: number }) =>
+          d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
+        let peak = 0;
+        let peakStation = member.stations[0];
+        for (const s of member.stations) {
+          if (Math.abs(valueOf(s)) > Math.abs(peak)) {
+            peak = valueOf(s);
+            peakStation = s;
+          }
+        }
+        if (Math.abs(peak) < 1e-12) continue;
+        const pts = member.stations.map((s) => {
+          const t = s.x / member.length;
+          const ord = base + (valueOf(s) / d.max) * ampMax;
+          return {
+            x: pa.x + (pb.x - pa.x) * t + perp.x * ord,
+            y: pa.y + (pb.y - pa.y) * t + perp.y * ord,
+          };
+        });
+        const baseA = { x: pa.x + perp.x * base, y: pa.y + perp.y * base };
+        const baseB = { x: pb.x + perp.x * base, y: pb.y + perp.y * base };
+        const poly = [
+          `M ${baseA.x} ${baseA.y}`,
+          ...pts.map((p) => `L ${p.x} ${p.y}`),
+          `L ${baseB.x} ${baseB.y}`,
+          'Z',
+        ].join(' ');
+        const curve = [`M ${baseA.x} ${baseA.y}`, ...pts.map((p) => `L ${p.x} ${p.y}`), `L ${baseB.x} ${baseB.y}`].join(' ');
+        const color = DIAGRAM_COLORS[d.kind];
+        const t = peakStation.x / member.length;
+        const ord = base + (peak / d.max) * ampMax;
+        const lx = pa.x + (pb.x - pa.x) * t + perp.x * (ord + 9);
+        const ly = pa.y + (pb.y - pa.y) * t + perp.y * (ord + 9);
+        paths.push(
+          <g key={`${d.kind}-${member.element}`}>
+            {base > 0 ? (
+              <line x1={baseA.x} y1={baseA.y} x2={baseB.x} y2={baseB.y} stroke={color} strokeWidth={1} opacity={0.45} />
+            ) : null}
+            <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
+            <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
+            <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
+              {fmt(peak, 1)}
+            </text>
+          </g>,
+        );
+      }
+      return <g key={d.kind}>{paths}</g>;
+    });
+  })();
 
   // deformed shape
   const maxDisp = result?.maxDisplacement ?? 0;
@@ -582,13 +723,7 @@ export function CanvasView({
             const s = toS(p.x, p.y);
             return `${s.x.toFixed(2)},${s.y.toFixed(2)}`;
           });
-          return (
-            <polyline
-              key={`def-${member.element}`}
-              points={points.join(' ')}
-              className="deformed-line"
-            />
-          );
+          return <polyline key={`def-${member.element}`} points={points.join(' ')} className="deformed-line" />;
         })
       : null;
 
@@ -600,78 +735,159 @@ export function CanvasView({
       return <SupportGlyph key={`sup-${node.id}`} x={p.x} y={p.y} sup={support} />;
     });
 
-  const distributedLoadNodes = model.distributed_loads.map((dl) => {
-    const el = elementsById.get(dl.element);
-    if (!el) return null;
-    const a = nodesById.get(el.i);
-    const b = nodesById.get(el.j);
-    if (!a || !b) return null;
-    const w = Math.hypot(dl.wx, dl.wy);
-    if (w < 1e-9) return null;
-    const dir = { x: dl.wx / w, y: -dl.wy / w };
-    const pa = toS(a.x, a.y);
-    const pb = toS(b.x, b.y);
-    const offset = 36;
-    const tailA = { x: pa.x - dir.x * offset, y: pa.y - dir.y * offset };
-    const tailB = { x: pb.x - dir.x * offset, y: pb.y - dir.y * offset };
-    const segLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
-    const count = clamp(Math.round(segLen / 26), 3, 11);
-    const arrows: React.ReactNode[] = [];
-    for (let i = 0; i < count; i += 1) {
-      const t = count === 1 ? 0.5 : i / (count - 1);
-      const base = { x: tailA.x + (tailB.x - tailA.x) * t, y: tailA.y + (tailB.y - tailA.y) * t };
-      const tip = { x: pa.x + (pb.x - pa.x) * t, y: pa.y + (pb.y - pa.y) * t };
-      arrows.push(<Arrow key={i} x1={base.x} y1={base.y} x2={tip.x} y2={tip.y} head={7} width={1.4} />);
-    }
-    const mid = { x: (tailA.x + tailB.x) / 2, y: (tailA.y + tailB.y) / 2 };
-    const label = { x: mid.x - dir.x * 12, y: mid.y - dir.y * 12 };
-    return (
-      <g key={`dist-${dl.element}`}>
-        <line x1={tailA.x} y1={tailA.y} x2={tailB.x} y2={tailB.y} stroke="var(--load)" strokeWidth={1.7} />
-        {arrows}
-        <text x={label.x} y={label.y} textAnchor="middle" className="load-label">
-          {fmt(w, 1)} kN/m
-        </text>
-      </g>
-    );
-  });
+  const factorOf = (loadCase: string | undefined): number => loadFactors[loadCase ?? 'D'] ?? 0;
 
-  const nodalLoadNodes = model.nodal_loads.map((load) => {
-    const node = nodesById.get(load.node);
-    if (!node) return null;
-    const p = toS(node.x, node.y);
-    const items: React.ReactNode[] = [];
-    const length = 42;
-    if (Math.abs(load.fx) > 1e-9) {
-      const sign = Math.sign(load.fx);
-      items.push(
-        <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
-        <text key="fx-l" x={p.x - sign * (length + 6)} y={p.y - 6} textAnchor="middle" className="load-label">
-          {fmt(Math.abs(load.fx), 1)} kN
-        </text>,
-      );
-    }
-    if (Math.abs(load.fy) > 1e-9) {
-      const sign = Math.sign(load.fy);
-      items.push(
-        <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
-        <text key="fy-l" x={p.x + 8} y={p.y + sign * (length + 4)} textAnchor="start" className="load-label">
-          {fmt(Math.abs(load.fy), 1)} kN
-        </text>,
-      );
-    }
-    if (Math.abs(load.mz) > 1e-9) {
-      items.push(
-        <MomentArrow key="mz" x={p.x} y={p.y} value={load.mz} />,
-        <text key="mz-l" x={p.x + 22} y={p.y + 22} textAnchor="start" className="load-label">
-          {fmt(Math.abs(load.mz), 1)} kN·m
-        </text>,
-      );
-    }
-    return (
-      <g key={`load-${load.node}`}>{items}</g>
-    );
-  });
+  const distributedLoadNodes = diagram.loads
+    ? model.distributed_loads.map((dl, idx) => {
+        const alpha = factorOf(loadCaseOf(dl));
+        if (alpha === 0) return null;
+        const el = elementsById.get(dl.element);
+        if (!el) return null;
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) return null;
+        const L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (L < 1e-9) return null;
+        const c = (b.x - a.x) / L;
+        const s = (b.y - a.y) / L;
+        const [g1raw, g2raw] = globalDistEnds(dl, c, s);
+        const g1: [number, number] = [alpha * g1raw[0], alpha * g1raw[1]];
+        const g2: [number, number] = [alpha * g2raw[0], alpha * g2raw[1]];
+        const mags = [Math.hypot(g1[0], g1[1]), Math.hypot(g2[0], g2[1])];
+        const maxMag = Math.max(mags[0], mags[1]);
+        if (maxMag < 1e-9) return null;
+        const a0 = dl.a ?? 0;
+        const b0 = dl.b ?? L;
+        if (b0 - a0 < 1e-9) return null;
+        const pa = toS(a.x, a.y);
+        const pb = toS(b.x, b.y);
+        const segLen = Math.hypot(pb.x - pa.x, pb.y - pa.y);
+        const count = clamp(Math.round((segLen * (b0 - a0)) / L / 26) + 1, 3, 11);
+        const maxLen = 34;
+        const tails: P[] = [];
+        const arrows: React.ReactNode[] = [];
+        for (let i = 0; i < count; i += 1) {
+          const frac = count === 1 ? 0.5 : i / (count - 1);
+          const t = a0 + (b0 - a0) * frac;
+          const px = pa.x + (pb.x - pa.x) * (t / L);
+          const py = pa.y + (pb.y - pa.y) * (t / L);
+          const gx = g1[0] + (g2[0] - g1[0]) * frac;
+          const gy = g1[1] + (g2[1] - g1[1]) * frac;
+          const mag = Math.hypot(gx, gy);
+          if (mag < 1e-9) {
+            tails.push({ x: px, y: py });
+            continue;
+          }
+          const dir = { x: gx / mag, y: -gy / mag };
+          const len = Math.max(10, (maxLen * mag) / maxMag);
+          const tail = { x: px - dir.x * len, y: py - dir.y * len };
+          tails.push(tail);
+          arrows.push(<Arrow key={i} x1={tail.x} y1={tail.y} x2={px} y2={py} head={7} width={1.4} />);
+        }
+        const tailPath = tails.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+        const mid = tails[Math.floor(tails.length / 2)];
+        const uniform = Math.abs(mags[0] - mags[1]) < 1e-6;
+        const label = uniform
+          ? `${fmt(mags[0], 1)} kN/m`
+          : `${fmt(mags[0], 1)}→${fmt(mags[1], 1)} kN/m`;
+        const isLocal = dl.axes === 'local';
+        const partial = a0 > 1e-9 || b0 < L - 1e-9;
+        return (
+          <g key={`dist-${idx}`}>
+            <path d={tailPath} fill="none" stroke="var(--load)" strokeWidth={1.7} />
+            {arrows}
+            <text x={mid.x} y={mid.y - 8} textAnchor="middle" className="load-label">
+              {label}
+              {isLocal ? ' · محلی' : ''}
+              {partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}
+            </text>
+          </g>
+        );
+      })
+    : null;
+
+  const pointLoadNodes = diagram.loads
+    ? (model.point_loads ?? []).map((pl, idx) => {
+        const alpha = factorOf(loadCaseOf(pl));
+        if (alpha === 0) return null;
+        const el = elementsById.get(pl.element);
+        if (!el) return null;
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) return null;
+        const L = Math.hypot(b.x - a.x, b.y - a.y);
+        if (L < 1e-9) return null;
+        const c = (b.x - a.x) / L;
+        const s = (b.y - a.y) / L;
+        let gx = pl.fx;
+        let gy = pl.fy;
+        if (pl.axes === 'local') {
+          gx = c * pl.fx - s * pl.fy;
+          gy = s * pl.fx + c * pl.fy;
+        }
+        gx *= alpha;
+        gy *= alpha;
+        const mag = Math.hypot(gx, gy);
+        if (mag < 1e-9) return null;
+        const wx = a.x + c * pl.a;
+        const wy = a.y + s * pl.a;
+        const p = toS(wx, wy);
+        const dir = { x: gx / mag, y: -gy / mag };
+        const len = 44;
+        const tail = { x: p.x - dir.x * len, y: p.y - dir.y * len };
+        return (
+          <g key={`pl-${idx}`}>
+            <Arrow x1={tail.x} y1={tail.y} x2={p.x} y2={p.y} head={8} width={1.7} />
+            <circle cx={p.x} cy={p.y} r={3} className="point-load-dot" />
+            <text x={tail.x} y={tail.y - 6} textAnchor="middle" className="load-label">
+              {fmt(mag, 1)} kN
+            </text>
+          </g>
+        );
+      })
+    : null;
+
+  const nodalLoadNodes = diagram.loads
+    ? model.nodal_loads.map((load, idx) => {
+        const alpha = factorOf(loadCaseOf(load));
+        if (alpha === 0) return null;
+        const node = nodesById.get(load.node);
+        if (!node) return null;
+        const fx = alpha * load.fx;
+        const fy = alpha * load.fy;
+        const mz = alpha * load.mz;
+        const p = toS(node.x, node.y);
+        const items: React.ReactNode[] = [];
+        const length = 42;
+        if (Math.abs(fx) > 1e-9) {
+          const sign = Math.sign(fx);
+          items.push(
+            <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
+            <text key="fx-l" x={p.x - sign * (length + 6)} y={p.y - 6} textAnchor="middle" className="load-label">
+              {fmt(Math.abs(fx), 1)} kN
+            </text>,
+          );
+        }
+        if (Math.abs(fy) > 1e-9) {
+          const sign = Math.sign(fy);
+          items.push(
+            <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
+            <text key="fy-l" x={p.x + 8} y={p.y + sign * (length + 4)} textAnchor="start" className="load-label">
+              {fmt(Math.abs(fy), 1)} kN
+            </text>,
+          );
+        }
+        if (Math.abs(mz) > 1e-9) {
+          items.push(
+            <MomentArrow key="mz" x={p.x} y={p.y} value={mz} />,
+            <text key="mz-l" x={p.x + 22} y={p.y + 22} textAnchor="start" className="load-label">
+              {fmt(Math.abs(mz), 1)} kN·m
+            </text>,
+          );
+        }
+        return <g key={`load-${idx}`}>{items}</g>;
+      })
+    : null;
 
   const memberNodes = model.elements.map((el) => {
     const a = nodesById.get(el.i);
@@ -688,14 +904,10 @@ export function CanvasView({
     const hingeSize = 4.5;
     const hinges: React.ReactNode[] = [];
     if (el.type === 'frame' && el.hinge_i) {
-      hinges.push(
-        <circle key="hi" cx={pa.x + ux * 10} cy={pa.y + uy * 10} r={hingeSize} className="hinge" />,
-      );
+      hinges.push(<circle key="hi" cx={pa.x + ux * 10} cy={pa.y + uy * 10} r={hingeSize} className="hinge" />);
     }
     if (el.type === 'frame' && el.hinge_j) {
-      hinges.push(
-        <circle key="hj" cx={pb.x - ux * 10} cy={pb.y - uy * 10} r={hingeSize} className="hinge" />,
-      );
+      hinges.push(<circle key="hj" cx={pb.x - ux * 10} cy={pb.y - uy * 10} r={hingeSize} className="hinge" />);
     }
     return (
       <g key={`el-${el.id}`} pointerEvents="none">
@@ -725,7 +937,12 @@ export function CanvasView({
     return (
       <g key={`node-${n.id}`} pointerEvents="none">
         {selected ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
-        <circle cx={p.x} cy={p.y} r={selected ? 5.4 : 4.4} className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`} />
+        <circle
+          cx={p.x}
+          cy={p.y}
+          r={selected ? 5.4 : 4.4}
+          className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
+        />
         <text x={p.x + 9} y={p.y - 9} className="node-label">
           {fmtInt(n.id)}
         </text>
@@ -758,11 +975,21 @@ export function CanvasView({
     </div>
   ) : null;
 
-  const tools: Array<{ id: Tool; label: string; icon: React.ReactNode; hint: string }> = [
-    { id: 'select', label: 'انتخاب', icon: <IconCursor size={16} />, hint: 'انتخاب و جابه‌جایی گره‌ها' },
-    { id: 'node', label: 'گره', icon: <IconNodeAdd size={16} />, hint: 'افزودن گره روی شبکه' },
-    { id: 'element', label: 'عضو', icon: <IconMember size={16} />, hint: 'اتصال دو گره با عضو جدید' },
+  const tools: Array<{ id: Tool; label: string; icon: React.ReactNode; hint: string; key: string }> = [
+    { id: 'select', label: 'انتخاب', icon: <IconCursor size={16} />, hint: 'انتخاب و جابه‌جایی گره‌ها (V)', key: 'V' },
+    { id: 'node', label: 'گره', icon: <IconNodeAdd size={16} />, hint: 'افزودن گره روی شبکه (N)', key: 'N' },
+    { id: 'element', label: 'عضو', icon: <IconMember size={16} />, hint: 'اتصال دو گره با عضو جدید (E)', key: 'E' },
   ];
+
+  const hasEnvelope = Boolean(envelope);
+  const viewOptions = [
+    ...sources.map((src) => ({
+      value: src.name,
+      label: `${src.kind === 'combination' ? 'ترکیب' : 'حالت'} · ${src.name}`,
+    })),
+    ...(hasEnvelope ? [{ value: 'envelope', label: 'پوش (max/min)' }] : []),
+  ];
+  const activeSource = sources.find((s) => s.name === viewSource);
 
   return (
     <div className="stage" ref={containerRef}>
@@ -784,10 +1011,33 @@ export function CanvasView({
         {supportNodes}
         {memberNodes}
         {distributedLoadNodes}
+        {pointLoadNodes}
         {nodalLoadNodes}
         {nodeMarks}
         {draftLine}
       </svg>
+
+      <div className="hud hud-view">
+        <label className="view-select">
+          <span className="view-select-icon">{viewSource === 'envelope' ? <IconEnvelope size={15} /> : <IconLayers size={15} />}</span>
+          <select
+            aria-label="نمای نتایج"
+            value={viewSource}
+            onChange={(event) => onViewSourceChange(event.target.value)}
+          >
+            {viewOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {activeSource && activeSource.kind === 'combination' ? (
+          <span className="view-factors" dir="ltr">
+            {activeSource.factors.map(([name, f]) => `${f}${name}`).join(' + ')}
+          </span>
+        ) : null}
+      </div>
 
       <div className="hud hud-tools" role="toolbar" aria-label="ابزارهای ترسیم">
         {tools.map((item) => (
@@ -827,9 +1077,7 @@ export function CanvasView({
       ) : null}
 
       {tool === 'element' ? (
-        <div className="hud hud-hint">
-          {draft ? 'گرهٔ دوم را انتخاب کنید' : 'گرهٔ شروع عضو را انتخاب کنید'}
-        </div>
+        <div className="hud hud-hint">{draft ? 'گرهٔ دوم را انتخاب کنید' : 'گرهٔ شروع عضو را انتخاب کنید'}</div>
       ) : null}
 
       {error ? (

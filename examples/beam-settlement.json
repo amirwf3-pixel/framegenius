@@ -1,0 +1,55 @@
+{
+  "name": "تیر دو سر گیردار با نشست تکیه‌گاه",
+  "description": "تیر ۶ متری بتنی (f'c=30 MPa، مقطع ۳۰۰×۶۰۰ میلی‌متر) با تکیه‌گاه‌های گیردار؛ تکیه‌گاه راست ۱۰ میلی‌متر نشست می‌کند.",
+  "nodes": [
+    {
+      "id": 1,
+      "x": 0.0,
+      "y": 0.0
+    },
+    {
+      "id": 2,
+      "x": 6.0,
+      "y": 0.0
+    }
+  ],
+  "elements": [
+    {
+      "id": 1,
+      "i": 1,
+      "j": 2,
+      "type": "frame",
+      "E": 25742960.203,
+      "A": 0.18,
+      "I": 0.0054,
+      "hinge_i": false,
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30.0
+      },
+      "section": {
+        "preset": "rect",
+        "b": 300.0,
+        "h": 600.0
+      }
+    }
+  ],
+  "supports": [
+    {
+      "node": 1,
+      "ux": true,
+      "uy": true,
+      "rz": true
+    },
+    {
+      "node": 2,
+      "ux": true,
+      "uy": true,
+      "rz": true,
+      "settle_uy": -0.01
+    }
+  ],
+  "nodal_loads": [],
+  "distributed_loads": []
+}

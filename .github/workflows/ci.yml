@@ -50,6 +50,14 @@ jobs:
           head -n 14 /tmp/report.md
           framegenius analyze examples/warren-truss.json --format json > /tmp/result.json
           python -c "import json; d=json.load(open('/tmp/result.json')); assert d['equilibrium']['ok']; print('equilibrium ok, max |N| =', round(d['max_axial'], 3))"
+          framegenius analyze examples/frame-combinations.json --format json > /tmp/combos.json
+          python -c "import json; d=json.load(open('/tmp/combos.json')); assert len(d['cases']) == 4 and len(d['combinations']) == 5 and d['envelope']['summary']['moment']['max']['value'] > 0; print('combinations ok:', len(d['combinations']), 'envelope Mmax =', round(d['envelope']['summary']['moment']['max']['value'], 2))"
+          framegenius csv examples/frame-combinations.json --out /tmp/fg-csv
+          test -s /tmp/fg-csv/members.csv && test -s /tmp/fg-csv/envelope.csv
+          framegenius dxf examples/frame-combinations.json --source 1.25D+1.6L+1.6W --diagrams moment,shear --out /tmp/fg-model.dxf
+          grep -q "DIAGRAM_M" /tmp/fg-model.dxf && grep -q "EOF" /tmp/fg-model.dxf
+          framegenius trace examples/portal-frame.json --source D --format json > /tmp/trace.json
+          python -c "import json; t=json.load(open('/tmp/trace.json')); assert t['equilibrium']['ok'] and t['ndof'] == 12; print('trace ok, ndof =', t['ndof'])"
 
   web:
     name: Web workbench (typecheck + tests + build)

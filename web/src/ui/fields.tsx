@@ -10,9 +10,26 @@ interface NumFieldProps {
   precision?: number;
   min?: number;
   max?: number;
+  hint?: string;
+  invalid?: boolean;
+  disabled?: boolean;
+  compact?: boolean;
 }
 
-export function NumField({ label, unit, value, onChange, step = 1, precision = 4, min, max }: NumFieldProps) {
+export function NumField({
+  label,
+  unit,
+  value,
+  onChange,
+  step = 1,
+  precision = 4,
+  min,
+  max,
+  hint,
+  invalid,
+  disabled,
+  compact,
+}: NumFieldProps) {
   const [text, setText] = useState(() => editable(value, precision));
 
   useEffect(() => {
@@ -31,7 +48,10 @@ export function NumField({ label, unit, value, onChange, step = 1, precision = 4
   };
 
   const commit = (raw: string) => {
-    const normalized = raw.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/−/g, '-').replace(/٫/g, '.');
+    const normalized = raw
+      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+      .replace(/−/g, '-')
+      .replace(/٫/g, '.');
     if (normalized.trim() === '' || normalized === '-' || normalized === '.' || normalized === '-.') return;
     const parsed = Number(normalized);
     if (!Number.isFinite(parsed)) return;
@@ -39,9 +59,9 @@ export function NumField({ label, unit, value, onChange, step = 1, precision = 4
   };
 
   return (
-    <label className="field">
+    <label className={`field ${compact ? 'is-compact' : ''} ${invalid ? 'is-invalid' : ''}`} title={hint}>
       <span className="field-label">
-        {label}
+        <span className="field-label-text">{label}</span>
         {unit ? <span className="field-unit">{unit}</span> : null}
       </span>
       <input
@@ -50,6 +70,8 @@ export function NumField({ label, unit, value, onChange, step = 1, precision = 4
         inputMode="decimal"
         value={text}
         step={step}
+        disabled={disabled}
+        aria-invalid={invalid ? true : undefined}
         onChange={(event) => {
           const raw = event.target.value;
           if (/^[-−0-9.,٫]*$/.test(raw)) {
@@ -62,6 +84,74 @@ export function NumField({ label, unit, value, onChange, step = 1, precision = 4
           if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
         }}
       />
+    </label>
+  );
+}
+
+interface TextFieldProps {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  dir?: 'rtl' | 'ltr';
+  hint?: string;
+  maxLength?: number;
+  multiline?: boolean;
+}
+
+export function TextField({ label, value, onChange, placeholder, dir = 'rtl', hint, maxLength, multiline }: TextFieldProps) {
+  return (
+    <label className="field" title={hint}>
+      {label ? <span className="field-label"><span className="field-label-text">{label}</span></span> : null}
+      {multiline ? (
+        <textarea
+          className="field-input field-text field-textarea"
+          dir={dir}
+          rows={2}
+          value={value}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          className="field-input field-text"
+          dir={dir}
+          value={value}
+          placeholder={placeholder}
+          maxLength={maxLength}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      )}
+    </label>
+  );
+}
+
+interface SelectFieldProps {
+  label?: string;
+  value: string;
+  options: Array<{ value: string; label: string }>;
+  onChange: (value: string) => void;
+  hint?: string;
+  disabled?: boolean;
+}
+
+export function SelectField({ label, value, options, onChange, hint, disabled }: SelectFieldProps) {
+  return (
+    <label className="field" title={hint}>
+      {label ? <span className="field-label"><span className="field-label-text">{label}</span></span> : null}
+      <select
+        className="field-input field-select"
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
     </label>
   );
 }
@@ -94,11 +184,12 @@ interface SegmentedProps<T extends string> {
   options: Array<{ value: T; label: string; icon?: ReactNode }>;
   value: T;
   onChange: (value: T) => void;
+  ariaLabel?: string;
 }
 
-export function Segmented<T extends string>({ options, value, onChange }: SegmentedProps<T>) {
+export function Segmented<T extends string>({ options, value, onChange, ariaLabel }: SegmentedProps<T>) {
   return (
-    <div className="segmented" role="tablist">
+    <div className="segmented" role="tablist" aria-label={ariaLabel}>
       {options.map((opt) => (
         <button
           key={opt.value}

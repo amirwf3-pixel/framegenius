@@ -1,0 +1,86 @@
+{
+  "name": "Fixed-fixed beam with support settlement",
+  "reference": "Right support settles δ=10 mm: |M_end| = 6EIδ/L² = 270 kN·m, |R| = 12EIδ/L³ = 90 kN; member end moments −270 / +270 kN·m",
+  "tolerance": 1e-06,
+  "model": {
+    "name": "beam-settlement",
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0.0,
+        "y": 0.0
+      },
+      {
+        "id": 2,
+        "x": 6.0,
+        "y": 0.0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 0.09,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      },
+      {
+        "node": 2,
+        "ux": true,
+        "uy": true,
+        "rz": true,
+        "settle_uy": -0.01
+      }
+    ],
+    "nodal_loads": [],
+    "distributed_loads": []
+  },
+  "expect": {
+    "nodes": [
+      {
+        "id": 1,
+        "uy": 0.0,
+        "rz": 0.0
+      },
+      {
+        "id": 2,
+        "uy": -0.01,
+        "rz": 0.0
+      }
+    ],
+    "reactions": [
+      {
+        "node": 1,
+        "rx": 0.0,
+        "ry": 90.0,
+        "rm": 270.0
+      },
+      {
+        "node": 2,
+        "rx": 0.0,
+        "ry": -90.0,
+        "rm": 270.0
+      }
+    ],
+    "member_moments": [
+      {
+        "element": 1,
+        "moment_i": -270.0,
+        "moment_j": 270.0
+      }
+    ],
+    "max_moment": 270.0
+  }
+}

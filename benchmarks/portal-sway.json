@@ -1,6 +1,6 @@
 {
   "name": "Fixed-base portal frame with lateral load",
-  "reference": "Castigliano (axial deformation neglected): ΔB = 256/(3EI) = 0.5267 mm; R_A = (−10, −16/3, +24); R_D = (−10, +16/3, +24); column base moment −24, beam end moments ±16 kN·m.",
+  "reference": "Castigliano (axial deformation neglected): ΔB = 256/(3EI) = 0.5267 mm; R_A = (−10, −16/3, +24); R_D = (−10, +16/3, +24); column base moment −24, beam end moments ±16 kN·m. (E=1000 GPa, A=1.0 m², I=0.000162 m⁴ keep EI=162000 kN·m² inside the input ranges; the remaining axial deformation is ~4e-5 relative, within the 1e-4 tolerance.)",
   "tolerance": 0.0001,
   "model": {
     "name": "Portal frame — sway",
@@ -33,9 +33,9 @@
         "i": 1,
         "j": 2,
         "type": "frame",
-        "E": 30000000.0,
-        "A": 10000.0,
-        "I": 0.0054,
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
         "hinge_i": false,
         "hinge_j": false
       },
@@ -44,9 +44,9 @@
         "i": 2,
         "j": 3,
         "type": "frame",
-        "E": 30000000.0,
-        "A": 10000.0,
-        "I": 0.0054,
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
         "hinge_i": false,
         "hinge_j": false
       },
@@ -55,9 +55,9 @@
         "i": 3,
         "j": 4,
         "type": "frame",
-        "E": 30000000.0,
-        "A": 10000.0,
-        "I": 0.0054,
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
         "hinge_i": false,
         "hinge_j": false
       }

@@ -20,55 +20,92 @@ page.on('console', (msg) => {
   if (msg.type() === 'error') errors.push(msg.text());
 });
 
-async function settle() {
+async function settle(ms = 450) {
   await page.evaluate(() => document.fonts.ready);
-  await page.waitForTimeout(500);
+  await page.waitForTimeout(ms);
+}
+
+async function waitToastGone() {
+  await page
+    .locator('.toast')
+    .waitFor({ state: 'detached', timeout: 4000 })
+    .catch(() => {});
 }
 
 async function pickExample(namePattern) {
   await page.getByRole('button', { name: /مثال‌ها/ }).click();
   await page.getByRole('menuitem', { name: namePattern }).click();
-  await settle();
-  await page.waitForTimeout(2600); // let the toast fade before the shot
+  await settle(500);
+  await waitToastGone();
+  await settle(200);
+}
+
+async function shot(name) {
+  await page.screenshot({ path: resolve(outDir, name) });
+  console.log('  wrote', name);
 }
 
 await page.goto(baseUrl, { waitUntil: 'networkidle' });
-await settle();
-await page.screenshot({ path: resolve(outDir, 'workbench.png') });
+await settle(600);
+await waitToastGone();
+await shot('workbench.png');
 
-await pickExample(/تیر ساده/);
-await page.screenshot({ path: resolve(outDir, 'beam.png') });
+await pickExample(/^تیر ساده /);
+await shot('beam.png');
 
-await pickExample(/خرپای وارن/);
+await pickExample(/^خرپای وارن /);
 await page.getByRole('button', { name: /محوری N/ }).click();
 await settle();
-await page.screenshot({ path: resolve(outDir, 'truss.png') });
+await shot('truss.png');
 
-await pickExample(/قاب دو طبقه/);
+await pickExample(/^قاب دو طبقه /);
 await page.getByRole('button', { name: /لنگر خمشی M/ }).click();
 await page.getByRole('button', { name: /برش V/ }).click();
 await settle();
-await page.screenshot({ path: resolve(outDir, 'frame-shear.png') });
+await shot('frame-shear.png');
 
-await pickExample(/قاب پرتال/);
+await pickExample(/^قاب پرتال /);
 await page.getByRole('button', { name: /گزارش/ }).click();
-await page.waitForTimeout(450);
-await page.screenshot({ path: resolve(outDir, 'report.png') });
+await page.waitForTimeout(500);
+await shot('report.png');
 await page.keyboard.press('Escape');
-await page.waitForTimeout(250);
+await page.waitForTimeout(300);
 
-// editing view: select the beam (element 2) from the results table, then open the model tab
-await page.locator('table.data-table.compact tbody tr').nth(1).click();
-await page.getByRole('tab', { name: /مدل و ویرایش/ }).click();
+await pickExample(/^حالت‌ها و ترکیب‌های بار /);
+await shot('envelope.png');
+await page.getByRole('tab', { name: 'بارها', exact: true }).click();
 await settle();
-await page.screenshot({ path: resolve(outDir, 'editor.png') });
+await shot('loads.png');
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(250);
+await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
+await settle();
+await shot('trace.png');
+
+await pickExample(/^نشست تکیه‌گاه /);
+await shot('settlement.png');
+
+await pickExample(/^غلتک مایل /);
+await shot('inclined.png');
+
+// editing view: select the first member from the results table, then open the model tab
+await pickExample(/^تیر ساده /);
+await page.getByRole('tab', { name: 'جداول', exact: true }).click();
+await settle(250);
+await page.locator('.data-table tbody tr').nth(4).click();
+await settle(250);
+await page.getByRole('tab', { name: 'مدل', exact: true }).click();
+await settle();
+await shot('editor.png');
 
 // mobile
 const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 await mobile.goto(baseUrl, { waitUntil: 'networkidle' });
 await mobile.evaluate(() => document.fonts.ready);
-await mobile.waitForTimeout(500);
+await mobile.waitForTimeout(700);
+await mobile.locator('.toast').waitFor({ state: 'detached', timeout: 4000 }).catch(() => {});
 await mobile.screenshot({ path: resolve(outDir, 'mobile.png') });
+console.log('  wrote mobile.png');
 
 await browser.close();
 if (errors.length) {

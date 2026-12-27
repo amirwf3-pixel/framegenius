@@ -149,3 +149,104 @@ def test_markdown_report_contains_tables() -> None:
     assert "## Nodal displacements" in md
     assert "## Member end forces" in md
     assert "Global equilibrium" in md
+
+
+def test_v1_model_without_new_fields_uses_default_case() -> None:
+    model = model_from_dict(_minimal())
+    assert model.point_loads == ()
+    assert model.combinations == ()
+    assert model.load_cases == ()
+    result = analyze(model)
+    assert result.load_case == "D"
+    assert result.kind == "case"
+    assert result.equilibrium.ok
+    assert result.summary.moment.min.value == pytest.approx(-40.0, rel=1e-12)
+    assert result.max_moment == pytest.approx(40.0, rel=1e-12)
+
+
+def test_cli_analyze_json_includes_cases_combinations_and_envelope(capsys) -> None:
+    example = ROOT / "examples" / "frame-combinations.json"
+    assert main(["analyze", str(example), "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["load_case"] == "D"
+    assert len(payload["cases"]) == 4
+    assert len(payload["combinations"]) == 5
+    assert payload["envelope"]["sources"] == [
+        "1.25D+1.6L",
+        "1.25D+1.6L+1.6W",
+        "1.25D+1.6L-1.6W",
+        "0.9D+1.0E",
+        "0.9D-1.0E",
+    ]
+    assert payload["envelope"]["summary"]["moment"]["max"]["case"] in payload["envelope"]["sources"]
+    assert payload["summary"]["moment"]["max"]["value"] == pytest.approx(payload["max_moment"])
+
+
+def test_cli_analyze_text_and_md_include_cases_and_envelope(capsys) -> None:
+    example = ROOT / "examples" / "frame-combinations.json"
+    assert main(["analyze", str(example)]) == 0
+    text = capsys.readouterr().out
+    assert "Load cases" in text
+    assert "Combinations" in text
+    assert "Envelope over" in text
+    assert "1.25D+1.6L+1.6W" in text
+    assert main(["analyze", str(example), "--format", "md"]) == 0
+    md = capsys.readouterr().out
+    assert "## Load cases and combinations" in md
+    assert "## Envelope" in md
+    assert "### Envelope by member" in md
+
+
+def test_cli_csv_export(tmp_path: Path, capsys) -> None:
+    example = ROOT / "examples" / "frame-combinations.json"
+    out = tmp_path / "csv"
+    assert main(["csv", str(example), "--out", str(out)]) == 0
+    assert "wrote 5 CSV files" in capsys.readouterr().out
+    for name in ("members.csv", "stations.csv", "reactions.csv", "displacements.csv", "envelope.csv"):
+        assert (out / name).is_file()
+    assert (out / "envelope.csv").read_text(encoding="utf-8").count("\n") == 4
+
+
+def test_cli_dxf_export(tmp_path: Path, capsys) -> None:
+    example = ROOT / "examples" / "frame-combinations.json"
+    out = tmp_path / "model.dxf"
+    assert main(["dxf", str(example), "--out", str(out), "--source", "1.25D+1.6L+1.6W", "--diagrams", "moment,shear"]) == 0
+    assert "wrote DXF" in capsys.readouterr().out
+    text = out.read_text(encoding="utf-8")
+    assert text.startswith("0\nSECTION")
+    assert "DIAGRAM_M" in text and "DIAGRAM_V" in text
+    env_out = tmp_path / "envelope.dxf"
+    assert main(["dxf", str(example), "--out", str(env_out), "--envelope", "--diagrams", "moment"]) == 0
+    assert "ENVELOPE" in env_out.read_text(encoding="utf-8")
+    assert main(["dxf", str(example), "--source", "missing"]) == 1
+
+
+def test_cli_trace_text_and_json(capsys) -> None:
+    example = ROOT / "examples" / "frame-combinations.json"
+    assert main(["trace", str(example), "--source", "1.25D+1.6L"]) == 0
+    text = capsys.readouterr().out
+    assert "calculation trace" in text
+    assert "equilibrium: OK" in text
+    assert main(["trace", str(example), "--source", "1.25D+1.6L", "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["source"] == "1.25D+1.6L"
+    assert payload["kind"] == "combination"
+    assert payload["equilibrium"]["ok"] is True
+    assert payload["K"] is not None
+    assert payload["ndof"] == 12
+
+
+def test_cli_validate_reports_v2_errors(tmp_path: Path, capsys) -> None:
+    raw = _minimal()
+    raw["point_loads"] = [{"element": 1, "a": 4.0, "fx": 0, "fy": -10}]
+    path = tmp_path / "bad-point.json"
+    path.write_text(json.dumps(raw), encoding="utf-8")
+    assert main(["validate", str(path)]) == 1
+    assert "0 < a < L" in capsys.readouterr().err
+
+
+def test_cli_examples_lists_new_examples(capsys) -> None:
+    assert main(["examples"]) == 0
+    out = capsys.readouterr().out
+    for stem in ("beam-point-load", "beam-trapezoidal", "frame-combinations", "beam-settlement", "inclined-roller"):
+        assert stem in out

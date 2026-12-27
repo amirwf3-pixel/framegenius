@@ -41,3 +41,26 @@ export function editable(value: number, digits = 4): string {
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
+
+const SUP_DIGITS = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
+
+/** Compact scientific formatting with Persian digits for matrices and vectors. */
+export function fmtSci(value: number, digits = 2): string {
+  if (!Number.isFinite(value)) return '—';
+  const v = Math.abs(value) < 1e-12 ? 0 : value;
+  if (v === 0) return '۰';
+  const exp = Math.floor(Math.log10(Math.abs(v)));
+  if (exp >= -3 && exp < 5) return fmt(v, Math.max(0, digits));
+  const mant = v / 10 ** exp;
+  const sup = String(exp)
+    .replace('-', '⁻')
+    .replace(/[0-9]/g, (d) => SUP_DIGITS[Number(d)]);
+  return `${fmt(mant, digits)}×۱۰${sup}`;
+}
+
+/** Latin fixed-point number for CSV-like text and inputs. */
+export function fmtLatin(value: number, digits = 3): string {
+  if (!Number.isFinite(value)) return '0';
+  const v = Math.abs(value) < 1e-12 ? 0 : value;
+  return String(Number(v.toFixed(digits)));
+}

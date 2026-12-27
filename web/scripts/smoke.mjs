@@ -1,5 +1,6 @@
-// Interaction smoke test for the FrameGenius workbench (run against `vite preview`).
+// End-to-end smoke test for the FrameGenius v2 workbench (run against `vite preview`).
 // Usage: npm run preview  →  node scripts/smoke.mjs
+import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
 const baseUrl = process.env.FG_URL ?? 'http://127.0.0.1:4175/';
@@ -8,7 +9,8 @@ const launchOptions = process.env.CHROME_PATH
   : { channel: 'chrome', headless: true };
 
 const browser = await chromium.launch(launchOptions);
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (err) => errors.push(String(err)));
 page.on('console', (msg) => {
@@ -26,90 +28,384 @@ function check(name, condition, detail = '') {
 }
 
 const settle = (ms = 220) => page.waitForTimeout(ms);
+const faToEn = (text) => text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const stats = async () => {
   const text = await page.locator('.panel-foot').innerText();
-  const numbers = [...text.matchAll(/[۰-۹]+/g)].map((m) =>
-    Number(m[0].replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))),
-  );
-  return numbers;
+  return [...text.matchAll(/[۰-۹]+/g)].map((m) => Number(faToEn(m[0])));
 };
+const openExamples = async () => {
+  await page.getByRole('button', { name: /مثال‌ها/ }).click();
+  await settle(120);
+};
+const pickExample = async (pattern) => {
+  await openExamples();
+  await page.getByRole('menuitem', { name: pattern }).click();
+  await settle(420);
+};
+const openExport = async () => {
+  await page.getByRole('button', { name: /خروجی/ }).click();
+  await settle(120);
+};
+const downloadVia = async (pattern) => {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('menuitem', { name: pattern }).click()]);
+  const path = await download.path();
+  return { name: download.suggestedFilename(), text: readFileSync(path, 'utf-8') };
+};
+const group = (heading) => page.locator('.group').filter({ has: page.locator('h3', { hasText: heading }) });
 
 await page.goto(baseUrl, { waitUntil: 'networkidle' });
-await settle(400);
+await settle(500);
 
 // 1 ─ initial example is solved live
 check('initial example shows 4 KPI cards', (await page.locator('.kpi-value').count()) === 4);
 check('equilibrium banner is green', (await page.locator('.status-banner.is-ok').count()) === 1);
 const firstKpi = await page.locator('.kpi-value').first().innerText();
 check('max displacement is displayed in mm', firstKpi.includes('mm'), firstKpi);
+check('view selector shows the default case', (await page.locator('.view-select select').inputValue()) === 'D');
+check('workflow tabs are present', (await page.getByRole('tab', { name: 'مدل', exact: true }).count()) === 1 && (await page.getByRole('tab', { name: 'بارها', exact: true }).count()) === 1 && (await page.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
 
-// 2 ─ blank model
-await page.getByRole('tab', { name: /مدل و ویرایش/ }).click();
-await page.getByRole('button', { name: /مثال‌ها/ }).click();
+// 2 ─ every bundled example loads and solves
+const exampleChecks = [
+  [/^قاب پرتال /, { nodes: 4, elements: 3 }],
+  [/^تیر ساده /, { nodes: 3, elements: 2 }],
+  [/^تیر طره‌ای /, { nodes: 2, elements: 1 }],
+  [/^خرپای وارن /, { nodes: 5, elements: 7 }],
+  [/^تیر مهارشده /, { nodes: 3, elements: 2 }],
+  [/^قاب دو طبقه /, { nodes: 6, elements: 6 }],
+  [/^بار متمرکز عضو /, { nodes: 2, elements: 1 }],
+  [/^بار ذوزنقه‌ای جزئی /, { nodes: 2, elements: 1 }],
+  [/^حالت‌ها و ترکیب‌های بار /, { nodes: 4, elements: 3 }],
+  [/^نشست تکیه‌گاه /, { nodes: 2, elements: 1 }],
+  [/^غلتک مایل /, { nodes: 3, elements: 2 }],
+];
+for (const [pattern, expected] of exampleChecks) {
+  await pickExample(pattern);
+  const s = await stats();
+  const ok = (await page.locator('.solver-pill.is-ok').count()) === 1 && s[0] === expected.nodes && s[1] === expected.elements;
+  check(`example ${pattern.source} loads and solves`, ok, JSON.stringify(s));
+}
+
+// 3 ─ feature-specific visuals
+await pickExample(/^بار متمرکز عضو /);
+check('member point load is drawn', (await page.locator('.point-load-dot').count()) === 1);
+await pickExample(/^بار ذوزنقه‌ای جزئی /);
+const trapLabel = await page.locator('.load-label').first().textContent();
+check('trapezoidal load label shows both intensities', trapLabel.includes('→'), trapLabel);
+await pickExample(/^نشست تکیه‌گاه /);
+check('settlement marker is drawn', (await page.locator('.settle-label').count()) === 1);
+await pickExample(/^غلتک مایل /);
+check('inclined support angle is drawn', (await page.locator('.support-angle-label').count()) === 1);
+
+// 4 ─ combinations, envelope and trace
+await pickExample(/^حالت‌ها و ترکیب‌های بار /);
+check('combinations example opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
+check('source table lists 4 cases + 5 combinations', (await page.locator('.source-table tbody tr').count()) === 9);
+check('envelope banner is shown', (await page.locator('.status-banner.is-info').count()) === 1);
+await page.getByRole('tab', { name: 'پوش', exact: true }).click();
+await settle(200);
+check('envelope sub-tab lists governing sources', (await page.locator('.data-table tbody tr').count()) >= 3);
+await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
+await settle(250);
+check('trace shows the stiffness matrix', (await page.locator('.matrix-table').count()) >= 1);
+check('trace shows the equilibrium check', (await page.locator('.status-banner.is-ok').count()) === 1);
+await page.getByRole('tab', { name: 'خلاصه', exact: true }).click();
+await settle(150);
+await page.locator('.view-select select').selectOption('1.25D+1.6L+1.6W');
+await settle(250);
+check('switching to a combination updates the view', (await page.locator('.view-factors').innerText()).replace(/\s+/g, '').includes('1.25D+1.6L+1.6W'));
+check('combination view stays in equilibrium', (await page.locator('.status-banner.is-ok').count()) === 1);
+
+// 5 ─ blank model, drawing tools, supports, loads, undo
+await openExamples();
 await page.getByRole('menuitem', { name: /مدل خالی/ }).click();
-await settle(2600);
+await settle(400);
 check('blank model has zero nodes', (await stats())[0] === 0, JSON.stringify(await stats()));
-
-// 3 ─ add three nodes with the node tool
 const stage = page.locator('.stage');
 const box = await stage.boundingBox();
-const P = (dx, dy) => ({ position: { x: box.x + dx, y: box.y + dy } });
-await page.mouse.click(box.x + 300, box.y + 250);
-await page.mouse.click(box.x + 620, box.y + 250);
-await page.mouse.click(box.x + 460, box.y + 120);
-await settle();
-check('three nodes created', (await stats())[0] === 3, JSON.stringify(await stats()));
-
-// 4 ─ connect nodes with the element tool
+const click = async (dx, dy) => {
+  await page.mouse.click(box.x + dx, box.y + dy);
+  await settle(120);
+};
+await click(300, 250);
+await click(620, 250);
+await click(460, 120);
+check('three nodes created with the node tool', (await stats())[0] === 3, JSON.stringify(await stats()));
 await page.getByRole('button', { name: 'عضو', exact: true }).click();
-await page.mouse.click(box.x + 300, box.y + 250);
-await page.mouse.click(box.x + 620, box.y + 250);
-await settle();
-await page.mouse.click(box.x + 300, box.y + 250);
-await page.mouse.click(box.x + 460, box.y + 120);
-await settle();
+await click(300, 250);
+await click(620, 250);
+await click(300, 250);
+await click(460, 120);
 const afterElements = await stats();
-check('two elements created', afterElements[1] === 2, JSON.stringify(afterElements));
+check('two elements created with the element tool', afterElements[1] === 2, JSON.stringify(afterElements));
 check('element is selected in the inspector', (await page.locator('.selection-title').innerText()).includes('عضو'));
-
-// 5 ─ select the first node and make it fixed
 await page.getByRole('button', { name: 'انتخاب', exact: true }).click();
-await page.mouse.click(box.x + 300, box.y + 250);
-await settle();
+await click(300, 250);
 check('node selected', (await page.locator('.selection-title').innerText()).includes('گرهٔ ۱'));
 await page.getByRole('button', { name: 'گیردار', exact: true }).click();
-await settle();
+await settle(200);
 check('fixed support stored', (await page.locator('.support').count()) === 1);
-const pressed = await page.locator('.preset-btn.is-active').innerText();
-check('preset chip reflects the support', pressed.trim() === 'گیردار', pressed);
-
-// 6 ─ set the second node to a roller and apply a nodal load
-await page.mouse.click(box.x + 620, box.y + 250);
-await settle();
+check('preset chip reflects the support', (await page.locator('.preset-btn.is-active').innerText()).trim() === 'گیردار');
+await click(620, 250);
 await page.getByRole('button', { name: 'غلتکی', exact: true }).click();
-await settle();
-const fields = page.locator('.field-input');
-const count = await fields.count();
-await fields.nth(count - 1).fill('-20');
-await fields.nth(count - 1).blur();
-await settle();
-const alert = await page.locator('.canvas-error').count();
-check('unsupported model is flagged instead of crashing', alert <= 1);
-
-// 7 ─ switch to results: the frame with supports should now solve (two columns + beam)
-check('results tab available', (await page.getByRole('tab', { name: /نتایج تحلیل/ }).count()) === 1);
-
-// 8 ─ delete a node and undo it
-await page.mouse.click(box.x + 460, box.y + 120);
-await settle();
+await settle(200);
+check('roller support stored', (await page.locator('.support').count()) === 2);
+await group('بارهای گرهی').getByRole('button', { name: /افزودن بار/ }).click();
+await settle(200);
+const fyField = group('بارهای گرهی').locator('.load-card .field').filter({ hasText: 'Fy' }).locator('input');
+await fyField.fill('-20');
+await fyField.blur();
+await settle(350);
+check('nodal load added through the inspector', (await stats())[2] === 1, JSON.stringify(await stats()));
+check('model with fixed + roller supports solves', (await page.locator('.solver-pill.is-ok').count()) === 1);
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(250);
+check('results tab shows 4 KPI cards', (await page.locator('.kpi-value').count()) === 4);
+await page.getByRole('tab', { name: 'مدل', exact: true }).click();
+await settle(150);
+await click(460, 120);
 await page.keyboard.press('Delete');
-await settle();
+await settle(250);
 const afterDelete = await stats();
 check('node deleted together with its member', afterDelete[0] === 2 && afterDelete[1] === 1, JSON.stringify(afterDelete));
 await page.keyboard.press('Control+z');
-await settle();
+await settle(250);
 const afterUndo = await stats();
 check('undo restores the node and member', afterUndo[0] === 3 && afterUndo[1] === 2, JSON.stringify(afterUndo));
+
+// 6 ─ loads tab: cases, combinations, distributed and point loads
+await page.getByRole('tab', { name: 'بارها', exact: true }).click();
+await settle(200);
+await page.getByLabel('نام حالت بار جدید').fill('L');
+await page.getByLabel('عنوان حالت بار جدید').fill('بار زنده');
+await page.locator('.add-row').getByRole('button', { name: /افزودن/ }).click();
+await settle(250);
+check('new load case added', (await page.locator('.case-row').count()) === 2);
+await page.getByLabel('نام حالت بار جدید').fill('W');
+await page.locator('.add-row').getByRole('button', { name: /افزودن/ }).click();
+await settle(250);
+check('third load case added', (await page.locator('.case-row').count()) === 3);
+await page.getByRole('button', { name: /افزودن ترکیب/ }).click();
+await settle(250);
+check('combination added with a generated name', (await page.locator('.combo-name').first().innerText()).trim() === '1.25D+1.6L');
+await page.getByRole('button', { name: /ترکیب‌های پیش‌فرض/ }).click();
+await settle(250);
+check('default combination templates added', (await page.locator('.combo-card').count()) === 3, String(await page.locator('.combo-card').count()));
+await group('بارهای گسترده').getByRole('button', { name: /افزودن/ }).click();
+await settle(250);
+const distCard = group('بارهای گسترده').locator('.load-card').first();
+const wyInput = distCard.locator('.field').filter({ hasText: 'wy ابتدا' }).locator('input');
+await wyInput.fill('-15');
+await wyInput.blur();
+await settle(300);
+check('distributed load added and drawn', (await page.locator('.load-label').count()) >= 1);
+await group('بارهای متمرکز عضو').getByRole('button', { name: /افزودن/ }).click();
+await settle(250);
+const pointCard = group('بارهای متمرکز عضو').locator('.load-card').first();
+const pointFy = pointCard.locator('.field').filter({ hasText: 'Fy' }).locator('input');
+await pointFy.fill('-10');
+await pointFy.blur();
+await settle(300);
+await page.locator('.view-select select').selectOption('W');
+await settle(300);
+check('member point load added and drawn', (await page.locator('.point-load-dot').count()) === 1);
+check('distributed load of the active case is drawn', (await page.locator('.load-label').count()) >= 1);
+check('model with cases and combinations still solves', (await page.locator('.solver-pill.is-ok').count()) === 1);
+
+// 7 ─ inspector presets
+await pickExample(/^تیر ساده /);
+await page.getByRole('tab', { name: 'جداول', exact: true }).click();
+await settle(200);
+await page.locator('.data-table tbody tr').nth(4).click();
+await settle(200);
+await page.getByRole('tab', { name: 'مدل', exact: true }).click();
+await settle(200);
+check('member selected from the results table', (await page.locator('.selection-title').innerText()).includes('عضو'));
+await page.getByRole('tab', { name: 'فولاد', exact: true }).click();
+await settle(200);
+const eAfterSteel = await group('مشخصات مقطع').locator('.field').first().locator('input').inputValue();
+check('steel material preset sets E = 200 GPa', eAfterSteel === '200', eAfterSteel);
+await page.getByRole('tab', { name: 'پروفیل فولادی', exact: true }).click();
+await settle(200);
+await group('مقطع').locator('select').selectOption('IPE 300');
+await settle(250);
+const aAfterProfile = await group('مشخصات مقطع').locator('.field').nth(1).locator('input').inputValue();
+const iAfterProfile = await group('مشخصات مقطع').locator('.field').nth(2).locator('input').inputValue();
+check('IPE 300 profile sets A = 53.8 cm² and I = 8356 cm⁴', aAfterProfile === '53.8' && iAfterProfile === '8356', `${aAfterProfile}/${iAfterProfile}`);
+await page.getByRole('tab', { name: 'بتن', exact: true }).click();
+await settle(200);
+const fcInput = group('مصالح').locator('.field').first().locator('input');
+await fcInput.fill('30');
+await fcInput.blur();
+await settle(250);
+const eAfterConcrete = await group('مشخصات مقطع').locator('.field').first().locator('input').inputValue();
+check('concrete preset computes E from f\'c', eAfterConcrete.startsWith('25.74'), eAfterConcrete);
+await page.getByRole('tab', { name: 'مستطیلی', exact: true }).click();
+await settle(250);
+const aAfterRect = await group('مشخصات مقطع').locator('.field').nth(1).locator('input').inputValue();
+check('rectangular preset computes A from b × h', aAfterRect === '1500', aAfterRect);
+
+// 8 ─ support presets and settlement in the inspector
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(200);
+await page.getByRole('tab', { name: 'جداول', exact: true }).click();
+await settle(200);
+await page.locator('.data-table tbody tr').first().click();
+await settle(200);
+await page.getByRole('tab', { name: 'مدل', exact: true }).click();
+await settle(200);
+await page.getByRole('button', { name: 'غلتک مایل', exact: true }).click();
+await settle(250);
+check('inclined roller preset sets a 30° angle', (await page.locator('.support-angle-label').count()) === 1);
+await page.getByRole('button', { name: 'گیردار', exact: true }).click();
+await settle(200);
+const settleField = group('تکیه‌گاه').locator('.sub-block .field').nth(1).locator('input');
+await settleField.fill('-5');
+await settleField.blur();
+await settle(300);
+check('settlement field draws a settlement marker', (await page.locator('.settle-label').count()) === 1);
+await settleField.fill('0');
+await settleField.blur();
+await settle(250);
+await page.getByRole('button', { name: 'لولایی', exact: true }).click();
+await settle(250);
+check('support restored to pin', (await page.locator('.solver-pill.is-ok').count()) === 1);
+
+// 9 ─ exports: JSON, CSV, DXF
+await pickExample(/^قاب پرتال /);
+await openExport();
+const jsonFile = await downloadVia(/مدل JSON/);
+check('JSON export downloads a valid model', jsonFile.name === 'framegenius-model.json' && JSON.parse(jsonFile.text).nodes.length === 4);
+await openExport();
+const membersFile = await downloadVia(/نیروهای انتهایی اعضا/);
+check('members CSV export has the expected header', membersFile.name === 'members.csv' && membersFile.text.startsWith('source,kind,element,member_type,length_m'));
+await openExport();
+const envelopeFile = await downloadVia(/پوش اعضا/);
+check('envelope CSV export has the expected header', envelopeFile.name === 'envelope.csv' && envelopeFile.text.startsWith('element,length_m,moment_max_kNm'));
+await openExport();
+const dxfModel = await downloadVia(/مدل و بارها/);
+check('DXF model export is ASCII R12 with layers', dxfModel.name === 'framegenius-model.dxf' && dxfModel.text.startsWith('0\nSECTION\n2\nHEADER') && dxfModel.text.includes('\n8\nMODEL\n') && dxfModel.text.trimEnd().endsWith('EOF'));
+await openExport();
+const dxfDiagrams = await downloadVia(/نمودارها و تغییرشکل/);
+check('DXF diagram export includes diagram and deformed layers', dxfDiagrams.text.includes('\n8\nDIAGRAM_M\n') && dxfDiagrams.text.includes('\n8\nDEFORMED\n'));
+await openExport();
+const dxfEnvelope = await downloadVia(/پوش نتایج/);
+check('DXF envelope export uses the ENVELOPE layer', dxfEnvelope.text.includes('\n8\nENVELOPE\n'));
+
+// 10 ─ report and shortcuts
+await page.getByRole('button', { name: /گزارش/ }).click();
+await settle(450);
+const reportText = await page.locator('.report-sheet').innerText();
+check('report contains summary, reactions and member forces', reportText.includes('خلاصهٔ نتایج') && reportText.includes('واکنش‌های تکیه‌گاهی') && reportText.includes('نیروهای انتهایی اعضا'));
+await page.keyboard.press('Escape');
+await settle(250);
+check('report closes with Escape', (await page.locator('.report-sheet').count()) === 0);
+await page.keyboard.press('?');
+await settle(250);
+check('shortcuts modal opens with ?', (await page.locator('.modal-card').innerText()).includes('کلیدهای میان‌بر'));
+await page.keyboard.press('Escape');
+await settle(200);
+check('shortcuts modal closes with Escape', (await page.locator('.modal-card').count()) === 0);
+
+// 11 ─ keyboard shortcuts
+await page.keyboard.press('1');
+await settle(150);
+check('key 1 opens the model tab', (await page.getByRole('tab', { name: 'مدل', exact: true }).getAttribute('aria-selected')) === 'true');
+await page.keyboard.press('2');
+await settle(150);
+check('key 2 opens the loads tab', (await page.getByRole('tab', { name: 'بارها', exact: true }).getAttribute('aria-selected')) === 'true');
+await page.keyboard.press('3');
+await settle(150);
+check('key 3 opens the results tab', (await page.getByRole('tab', { name: 'نتایج', exact: true }).getAttribute('aria-selected')) === 'true');
+await page.keyboard.press('n');
+await settle(120);
+check('key N activates the node tool', (await page.getByRole('button', { name: 'گره', exact: true }).getAttribute('aria-pressed')) === 'true');
+await page.keyboard.press('v');
+await settle(120);
+
+// 12 ─ large model import performance (10 stories × 4 bays = 90 members, 3 cases, 5 combinations)
+function largeFrame(stories, bays) {
+  const nodes = [];
+  let nid = 0;
+  for (let level = 0; level <= stories; level += 1) {
+    for (let bay = 0; bay <= bays; bay += 1) {
+      nid += 1;
+      nodes.push({ id: nid, x: bay * 5, y: level * 3.2 });
+    }
+  }
+  const elements = [];
+  let eid = 0;
+  for (let level = 0; level < stories; level += 1) {
+    for (let bay = 0; bay <= bays; bay += 1) {
+      eid += 1;
+      elements.push({ id: eid, i: level * (bays + 1) + bay + 1, j: (level + 1) * (bays + 1) + bay + 1, type: 'frame', E: 30e6, A: 0.16, I: 0.002133, hinge_i: false, hinge_j: false });
+    }
+    for (let bay = 0; bay < bays; bay += 1) {
+      eid += 1;
+      elements.push({ id: eid, i: (level + 1) * (bays + 1) + bay + 1, j: (level + 1) * (bays + 1) + bay + 2, type: 'frame', E: 30e6, A: 0.12, I: 0.0016, hinge_i: false, hinge_j: false });
+    }
+  }
+  const supports = [];
+  for (let bay = 0; bay <= bays; bay += 1) supports.push({ node: bay + 1, ux: true, uy: true, rz: true });
+  const nodal_loads = [];
+  const distributed_loads = [];
+  for (let level = 0; level < stories; level += 1) {
+    nodal_loads.push({ node: (level + 1) * (bays + 1) + 1, fx: 10 + level * 2, fy: 0, mz: 0, load_case: 'W' });
+    for (let bay = 0; bay < bays; bay += 1) {
+      const beamId = level * (2 * bays + 1) + (bays + 1) + bay + 1;
+      distributed_loads.push({ element: beamId, wx: 0, wy: -15, load_case: 'D' });
+      distributed_loads.push({ element: beamId, wx: 0, wy: -8, load_case: 'L' });
+    }
+  }
+  return {
+    name: 'قاب ۱۰ طبقه ۴ دهانه',
+    description: 'مدل بزرگ برای آزمون کارایی',
+    load_cases: [{ name: 'D' }, { name: 'L' }, { name: 'W' }],
+    combinations: [
+      { name: '1.25D+1.6L', factors: { D: 1.25, L: 1.6 } },
+      { name: '1.25D+1.6L+1.6W', factors: { D: 1.25, L: 1.6, W: 1.6 } },
+      { name: '1.25D+1.6L-1.6W', factors: { D: 1.25, L: 1.6, W: -1.6 } },
+      { name: '0.9D+1.0W', factors: { D: 0.9, W: 1 } },
+      { name: '0.9D-1.0W', factors: { D: 0.9, W: -1 } },
+    ],
+    nodes,
+    elements,
+    supports,
+    nodal_loads,
+    distributed_loads,
+  };
+}
+const large = largeFrame(10, 4);
+const t0 = Date.now();
+await page.locator('input[type=file]').setInputFiles({
+  name: 'large-frame.json',
+  mimeType: 'application/json',
+  buffer: Buffer.from(JSON.stringify(large)),
+});
+await page.waitForFunction(() => document.querySelectorAll('.source-table tbody tr').length === 8, null, { timeout: 15000 });
+const elapsed = Date.now() - t0;
+const largeStats = await stats();
+check('large 90-member model imports and solves', largeStats[0] === 55 && largeStats[1] === 90 && (await page.locator('.solver-pill.is-ok').count()) === 1, JSON.stringify(largeStats));
+check(`large model solves quickly (${elapsed} ms)`, elapsed < 5000, `${elapsed} ms`);
+check('large model opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
+
+// 13 ─ mobile layout
+const mobile = await context.newPage();
+await mobile.setViewportSize({ width: 390, height: 844 });
+const mobileErrors = [];
+mobile.on('pageerror', (err) => mobileErrors.push(String(err)));
+await mobile.goto(baseUrl, { waitUntil: 'networkidle' });
+await mobile.evaluate(() => document.fonts.ready);
+await mobile.waitForTimeout(500);
+check('mobile shows workflow tabs', (await mobile.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
+check('mobile shows the results panel', (await mobile.locator('.panel').isVisible()) && (await mobile.locator('.kpi-value').count()) === 4);
+const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+check('mobile has no horizontal overflow', overflow <= 1, `overflow ${overflow}px`);
+await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
+await mobile.waitForTimeout(150);
+await mobile.getByRole('menuitem', { name: /^تیر ساده / }).click();
+await mobile.waitForTimeout(500);
+check('mobile example switch works', (await mobile.locator('.kpi-value').count()) === 4 && (await mobile.locator('.solver-pill.is-ok').count()) === 1);
+check('mobile has no page errors', mobileErrors.length === 0, mobileErrors.join(' | '));
 
 check('no console or page errors', errors.length === 0, errors.join(' | '));
 

@@ -1,0 +1,81 @@
+{
+  "name": "Simply supported beam with a partial trapezoidal load",
+  "reference": "Load on [a,b] with w1→w2: W = (w1+w2)(b−a)/2, centroid x̄ = a + (b−a)(w1+2w2)/(3(w1+w2)); R1 = W(L−x̄)/L; V(x*)=0 gives Mmax",
+  "tolerance": 1e-06,
+  "model": {
+    "name": "beam-partial-trapezoidal",
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0.0,
+        "y": 0.0
+      },
+      {
+        "id": 2,
+        "x": 6.0,
+        "y": 0.0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "frame",
+        "E": 30000000.0,
+        "A": 0.09,
+        "I": 0.0054,
+        "hinge_i": false,
+        "hinge_j": false
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": false
+      },
+      {
+        "node": 2,
+        "ux": false,
+        "uy": true,
+        "rz": false
+      }
+    ],
+    "nodal_loads": [],
+    "distributed_loads": [
+      {
+        "element": 1,
+        "wx": 0.0,
+        "wy": -10.0,
+        "wy2": -20.0,
+        "a": 1.0,
+        "b": 4.0
+      }
+    ]
+  },
+  "expect": {
+    "reactions": [
+      {
+        "node": 1,
+        "ry": 25.0
+      },
+      {
+        "node": 2,
+        "ry": 20.000000000000004
+      }
+    ],
+    "member_extrema": [
+      {
+        "element": 1,
+        "moment_max": 50.639452948436166,
+        "moment_max_x": 2.8989794855663567,
+        "shear_max": 20.000000000000004,
+        "shear_min": -25.0
+      }
+    ],
+    "max_moment": 50.639452948436166,
+    "max_shear": 25.0
+  }
+}

@@ -174,6 +174,146 @@ const twoStory: FModel = {
   ],
 };
 
+
+const beamPointLoad: FModel = {
+  name: 'تیر ساده با بار متمرکز عضو',
+  description: 'دهانهٔ ۶ متری بتنی با تکیه‌گاه لولایی و غلتکی و بار متمرکز ۲۰ kN روی عضو در فاصلهٔ ۲ متری از تکیه‌گاه چپ.',
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 6, y: 0 },
+  ],
+  elements: [frame(1, 1, 2)],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: false },
+    { node: 2, ux: false, uy: true, rz: false },
+  ],
+  nodal_loads: [],
+  distributed_loads: [],
+  point_loads: [{ element: 1, a: 2, fx: 0, fy: -20 }],
+};
+
+const beamTrapezoidal: FModel = {
+  name: 'تیر ساده با بار ذوزنقه‌ای جزئی',
+  description: 'دهانهٔ ۶ متری بتنی با بار ذوزنقه‌ای ۱۰ تا ۲۰ kN/m روی بازهٔ ۱ تا ۴ متری عضو.',
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 6, y: 0 },
+  ],
+  elements: [frame(1, 1, 2)],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: false },
+    { node: 2, ux: false, uy: true, rz: false },
+  ],
+  nodal_loads: [],
+  distributed_loads: [{ element: 1, wx: 0, wy: -10, wy2: -20, a: 1, b: 4 }],
+};
+
+const steelFrame = (id: number, i: number, j: number, profile: string, A: number, I: number) => ({
+  id,
+  i,
+  j,
+  type: 'frame' as const,
+  E: 200e6,
+  A,
+  I,
+  hinge_i: false,
+  hinge_j: false,
+  material: { preset: 'steel' as const },
+  section: { preset: 'steel' as const, profile },
+});
+
+const frameCombinations: FModel = {
+  name: 'قاب پرتال فولادی با حالت‌ها و ترکیب‌های بار',
+  description: 'قاب فولادی IPE 300 با حالت‌های بار مرده D، زنده L، باد W و زلزله E و پنج ترکیب بار؛ نتایج هر ترکیب و پوش max/min روی اعضا.',
+  load_cases: [
+    { name: 'D', title: 'بار مرده' },
+    { name: 'L', title: 'بار زنده' },
+    { name: 'W', title: 'باد' },
+    { name: 'E', title: 'زلزله' },
+  ],
+  combinations: [
+    { name: '1.25D+1.6L', factors: { D: 1.25, L: 1.6 } },
+    { name: '1.25D+1.6L+1.6W', factors: { D: 1.25, L: 1.6, W: 1.6 } },
+    { name: '1.25D+1.6L-1.6W', factors: { D: 1.25, L: 1.6, W: -1.6 } },
+    { name: '0.9D+1.0E', factors: { D: 0.9, E: 1 } },
+    { name: '0.9D-1.0E', factors: { D: 0.9, E: -1 } },
+  ],
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 0, y: 4 },
+    { id: 3, x: 6, y: 4 },
+    { id: 4, x: 6, y: 0 },
+  ],
+  elements: [
+    steelFrame(1, 1, 2, 'IPE 300', 0.00538, 8.356e-5),
+    steelFrame(2, 2, 3, 'IPE 300', 0.00538, 8.356e-5),
+    steelFrame(3, 3, 4, 'IPE 300', 0.00538, 8.356e-5),
+  ],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: true },
+    { node: 4, ux: true, uy: true, rz: true },
+  ],
+  nodal_loads: [
+    { node: 2, fx: 12, fy: 0, mz: 0, load_case: 'W' },
+    { node: 2, fx: 25, fy: 0, mz: 0, load_case: 'E' },
+  ],
+  distributed_loads: [
+    { element: 2, wx: 0, wy: -20, load_case: 'D' },
+    { element: 2, wx: 0, wy: -10, load_case: 'L' },
+  ],
+  point_loads: [{ element: 2, a: 3, fx: 0, fy: -20, load_case: 'L' }],
+};
+
+const beamSettlement: FModel = {
+  name: 'تیر دو سر گیردار با نشست تکیه‌گاه',
+  description: "تیر ۶ متری بتنی (f'c=30 MPa، مقطع ۳۰۰×۶۰۰ میلی‌متر) با تکیه‌گاه‌های گیردار؛ تکیه‌گاه راست ۱۰ میلی‌متر نشست می‌کند.",
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 6, y: 0 },
+  ],
+  elements: [
+    {
+      id: 1,
+      i: 1,
+      j: 2,
+      type: 'frame',
+      E: 25742960.203,
+      A: 0.18,
+      I: 0.0054,
+      hinge_i: false,
+      hinge_j: false,
+      material: { preset: 'concrete', fc: 30 },
+      section: { preset: 'rect', b: 300, h: 600 },
+    },
+  ],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: true },
+    { node: 2, ux: true, uy: true, rz: true, settle_uy: -0.01 },
+  ],
+  nodal_loads: [],
+  distributed_loads: [],
+};
+
+const inclinedRoller: FModel = {
+  name: 'تیر فولادی با تکیه‌گاه غلتکی مایل',
+  description: 'تیر ۴ متری IPE 200 با تکیه‌گاه لولایی در ابتدا و غلتک مایل ۳۰ درجه در انتها؛ بار متمرکز ۱۰ kN در میانه.',
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 2, y: 0 },
+    { id: 3, x: 4, y: 0 },
+  ],
+  elements: [
+    steelFrame(1, 1, 2, 'IPE 200', 0.00285, 1.943e-5),
+    steelFrame(2, 2, 3, 'IPE 200', 0.00285, 1.943e-5),
+  ],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: false },
+    { node: 3, ux: false, uy: true, rz: false, angle: 30 },
+  ],
+  nodal_loads: [{ node: 2, fx: 0, fy: -10, mz: 0 }],
+  distributed_loads: [],
+};
+
 export const EXAMPLES: Example[] = [
   { key: 'portal', name: 'قاب پرتال', summary: 'بار جانبی + گسترده', model: portal },
   { key: 'simple-beam', name: 'تیر ساده', summary: 'بار گستردهٔ یکنواخت', model: simpleBeam },
@@ -181,4 +321,9 @@ export const EXAMPLES: Example[] = [
   { key: 'warren', name: 'خرپای وارن', summary: 'اعضای محوری', model: warren },
   { key: 'propped', name: 'تیر مهارشده', summary: 'مفصل + بار گسترده', model: propped },
   { key: 'two-story', name: 'قاب دو طبقه', summary: 'تحلیل قاب چندطبقه', model: twoStory },
+  { key: 'beam-point-load', name: 'بار متمرکز عضو', summary: 'تیر ساده با بار نقطه‌ای', model: beamPointLoad },
+  { key: 'beam-trapezoidal', name: 'بار ذوزنقه‌ای جزئی', summary: 'بار متغیر روی بازه', model: beamTrapezoidal },
+  { key: 'frame-combinations', name: 'حالت‌ها و ترکیب‌های بار', summary: 'پوش چند ترکیب', model: frameCombinations },
+  { key: 'beam-settlement', name: 'نشست تکیه‌گاه', summary: 'تیر گیردار با نشست', model: beamSettlement },
+  { key: 'inclined-roller', name: 'غلتک مایل', summary: 'تکیه‌گاه با زاویه', model: inclinedRoller },
 ];

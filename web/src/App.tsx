@@ -3,32 +3,42 @@ import { fmtInt } from './lib/format';
 import { EXAMPLES, type Example } from './model/examples';
 import {
   DEFAULT_MEMBER,
+  duplicateSelection,
   sanitizeModel,
   withoutElement,
   withoutNode,
   type MemberDefaults,
   type Selection,
 } from './model/modelUtils';
-import { AnalysisError, analyze, validateModel } from './solver/analyze';
-import type { FModel } from './solver/types';
-import { CanvasView, type DiagramState, type Tool } from './ui/CanvasView';
+import { AnalysisError, analyzeFull, effectiveLoadCases, validateModel } from './solver/analyze';
+import { modelDxf, resultsCsv } from './solver/export';
+import type { FModel, FullAnalysis } from './solver/types';
+import { CanvasView, type DiagramState, type Tool, type ViewSource } from './ui/CanvasView';
 import { Inspector } from './ui/Inspector';
+import { LoadsPanel } from './ui/LoadsPanel';
 import { ResultsPanel } from './ui/ResultsPanel';
 import { ReportModal } from './ui/ReportModal';
+import { ShortcutsModal } from './ui/ShortcutsModal';
 import {
   IconChevron,
   IconDownload,
+  IconFile,
+  IconGrid,
+  IconKeyboard,
   IconLayers,
+  IconLoads,
   IconPrint,
   IconRedo,
+  IconSidebar,
+  IconTable,
   IconUndo,
   IconUpload,
   Logo,
 } from './ui/Icons';
 
-type Tab = 'model' | 'results';
+type Tab = 'model' | 'loads' | 'results';
 
-const DEFAULT_DIAGRAM: DiagramState = { moment: true, shear: false, axial: false, deformed: true };
+const DEFAULT_DIAGRAM: DiagramState = { moment: true, shear: false, axial: false, deformed: true, loads: true };
 
 const BLANK_MODEL: FModel = {
   name: 'مدل جدید',
@@ -38,10 +48,28 @@ const BLANK_MODEL: FModel = {
   supports: [],
   nodal_loads: [],
   distributed_loads: [],
+  point_loads: [],
 };
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function defaultViewFor(model: FModel): string {
+  if ((model.combinations ?? []).length > 0) return 'envelope';
+  return effectiveLoadCases(model)[0]?.name ?? 'D';
+}
+
+function download(filename: string, content: string, mime: string): void {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function App() {
@@ -53,10 +81,15 @@ export default function App() {
   const [defaults, setDefaults] = useState<MemberDefaults>(DEFAULT_MEMBER);
   const [fitKey, setFitKey] = useState(1);
   const [tab, setTab] = useState<Tab>('results');
+  const [viewSource, setViewSource] = useState<string>(() => defaultViewFor(EXAMPLES[0].model));
+  const [activeCase, setActiveCase] = useState<string>('D');
+  const [panelOpen, setPanelOpen] = useState(true);
   const [past, setPast] = useState<FModel[]>([]);
   const [future, setFuture] = useState<FModel[]>([]);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [examplesOpen, setExamplesOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -68,16 +101,48 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  const { result, error } = useMemo(() => {
+  const { full, error } = useMemo<{ full: FullAnalysis | null; error: string | null }>(() => {
     const issues = validateModel(model);
-    if (issues.length > 0) return { result: null, error: issues[0] };
+    if (issues.length > 0) return { full: null, error: issues[0] };
     try {
-      return { result: analyze(model, 41), error: null };
+      return { full: analyzeFull(model, 41), error: null };
     } catch (err) {
       const message = err instanceof AnalysisError || err instanceof Error ? err.message : 'خطای نامشخص در تحلیل';
-      return { result: null, error: message };
+      return { full: null, error: message };
     }
   }, [model]);
+
+  const sources: ViewSource[] = useMemo(
+    () =>
+      full
+        ? full.results.map((cr) => ({ name: cr.name, kind: cr.kind, factors: cr.factors }))
+        : [],
+    [full],
+  );
+
+  const effectiveViewSource = useMemo(() => {
+    if (!full) return viewSource;
+    if (viewSource === 'envelope' && (full.combinations.length > 0 || full.cases.length > 1)) return 'envelope';
+    if (full.results.some((cr) => cr.name === viewSource)) return viewSource;
+    return full.combinations.length > 0 ? 'envelope' : (full.cases[0]?.name ?? 'D');
+  }, [full, viewSource]);
+
+  const isEnvelope = effectiveViewSource === 'envelope' && full !== null;
+  const activeResult = isEnvelope ? null : (full?.results.find((cr) => cr.name === effectiveViewSource)?.result ?? full?.primary ?? null);
+  const activeEnvelope = isEnvelope ? full?.envelope ?? null : null;
+
+  const loadFactors = useMemo<Record<string, number>>(() => {
+    const out: Record<string, number> = {};
+    if (isEnvelope) return out;
+    if (activeResult) {
+      for (const [name, factor] of activeResult.factors) out[name] = factor;
+      return out;
+    }
+    return out;
+  }, [activeResult, isEnvelope, model]);
+
+  const caseNames = useMemo(() => effectiveLoadCases(model).map((lc) => lc.name), [model]);
+  const effectiveActiveCase = caseNames.includes(activeCase) ? activeCase : (caseNames[0] ?? 'D');
 
   const updateModel = useCallback(
     (next: FModel, record: boolean) => {
@@ -112,11 +177,72 @@ export default function App() {
 
   const deleteSelection = useCallback(() => {
     if (!selection) return;
-    const next =
-      selection.kind === 'node' ? withoutNode(model, selection.id) : withoutElement(model, selection.id);
+    const next = selection.kind === 'node' ? withoutNode(model, selection.id) : withoutElement(model, selection.id);
     updateModel(next, true);
     setSelection(null);
   }, [model, selection, updateModel]);
+
+  const duplicate = useCallback(() => {
+    const outcome = duplicateSelection(model, selection);
+    if (!outcome) return;
+    updateModel(outcome.model, true);
+    setSelection(outcome.selection);
+    setToast('نمونهٔ انتخاب‌شده تکرار شد.');
+  }, [model, selection, updateModel]);
+
+  const exportJson = useCallback(() => {
+    download('framegenius-model.json', JSON.stringify(model, null, 2) + '\n', 'application/json');
+    setExportOpen(false);
+    setToast('فایل JSON مدل ذخیره شد.');
+  }, [model]);
+
+  const exportCsv = (key: string) => {
+    if (!full) return;
+    const files = resultsCsv(full);
+    const content = files[key];
+    if (!content) return;
+    download(key, content, 'text/csv;charset=utf-8');
+    setExportOpen(false);
+    setToast(`فایل ${key} ذخیره شد.`);
+  };
+
+  const exportDxf = (mode: 'model' | 'diagrams' | 'envelope') => {
+    if (!full) return;
+    let dxf: string;
+    if (mode === 'model') {
+      dxf = modelDxf(model, {
+        diagrams: [],
+        includeDeformed: false,
+        includeLoads: true,
+        source: isEnvelope ? undefined : effectiveViewSource,
+      });
+    } else if (mode === 'envelope') {
+      dxf = modelDxf(model, {
+        envelope: full.envelope,
+        diagrams: ['moment', 'shear', 'axial'],
+        envelopeMode: true,
+        includeDeformed: false,
+        includeLoads: false,
+      });
+    } else {
+      const kinds: Array<'moment' | 'shear' | 'axial'> = [];
+      if (diagram.moment) kinds.push('moment');
+      if (diagram.shear) kinds.push('shear');
+      if (diagram.axial) kinds.push('axial');
+      if (kinds.length === 0) kinds.push('moment');
+      const res = activeResult ?? full.primary;
+      dxf = modelDxf(model, {
+        result: res,
+        diagrams: kinds,
+        includeDeformed: diagram.deformed,
+        includeLoads: diagram.loads,
+        source: res.loadCase,
+      });
+    }
+    download(`framegenius-${mode}.dxf`, dxf, 'application/dxf');
+    setExportOpen(false);
+    setToast('نقشهٔ DXF ذخیره شد.');
+  };
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -125,6 +251,7 @@ export default function App() {
         target &&
         (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
       if (typing) return;
+      if (reportOpen || shortcutsOpen) return;
       if (event.key === 'Delete' || event.key === 'Backspace') {
         if (selection) {
           event.preventDefault();
@@ -135,7 +262,8 @@ export default function App() {
       if (event.key === 'Escape') {
         setTool('select');
         setSelection(null);
-        setMenuOpen(false);
+        setExamplesOpen(false);
+        setExportOpen(false);
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
@@ -147,11 +275,30 @@ export default function App() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
         event.preventDefault();
         redo();
+        return;
       }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+        event.preventDefault();
+        duplicate();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        exportJson();
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === '1') setTab('model');
+      else if (event.key === '2') setTab('loads');
+      else if (event.key === '3') setTab('results');
+      else if (event.key.toLowerCase() === 'v') setTool('select');
+      else if (event.key.toLowerCase() === 'n') setTool('node');
+      else if (event.key.toLowerCase() === 'e') setTool('element');
+      else if (event.key === '?') setShortcutsOpen(true);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [deleteSelection, redo, selection, undo]);
+  }, [deleteSelection, duplicate, exportJson, redo, reportOpen, selection, shortcutsOpen, undo]);
 
   const loadExample = (example: Example) => {
     updateModel(clone(example.model), true);
@@ -160,8 +307,10 @@ export default function App() {
     setTool('select');
     setDiagram(DEFAULT_DIAGRAM);
     setTab('results');
-    setMenuOpen(false);
+    setExamplesOpen(false);
     setFitKey((k) => k + 1);
+    setViewSource(defaultViewFor(example.model));
+    setActiveCase(effectiveLoadCases(example.model)[0]?.name ?? 'D');
     setToast(`مثال «${example.name}» بارگذاری شد.`);
   };
 
@@ -171,19 +320,10 @@ export default function App() {
     setSelection(null);
     setTool('node');
     setTab('model');
-    setMenuOpen(false);
+    setExamplesOpen(false);
+    setViewSource('D');
+    setActiveCase('D');
     setToast('مدل خالی ساخته شد؛ با ابزار «گره» شروع کنید.');
-  };
-
-  const exportJson = () => {
-    const blob = new Blob([JSON.stringify(model, null, 2) + '\n'], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'framegenius-model.json';
-    a.click();
-    URL.revokeObjectURL(url);
-    setToast('فایل JSON مدل ذخیره شد.');
   };
 
   const importJson = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -204,6 +344,8 @@ export default function App() {
       setTool('select');
       setFitKey((k) => k + 1);
       setTab('results');
+      setViewSource(defaultViewFor(outcome.model));
+      setActiveCase(effectiveLoadCases(outcome.model)[0]?.name ?? 'D');
       setToast('مدل از فایل JSON بارگذاری شد.');
     } catch {
       setToast('خواندن فایل ممکن نشد؛ فایل باید JSON معتبر باشد.');
@@ -215,21 +357,63 @@ export default function App() {
     setReportOpen(true);
   };
 
-  const activeName =
-    exampleKey === 'blank' || exampleKey === 'custom'
-      ? model.name
-      : (EXAMPLES.find((ex) => ex.key === exampleKey)?.name ?? model.name);
+  const onModelMetaChange = (patch: { name?: string; description?: string }) => {
+    updateModel({ ...model, ...patch }, false);
+  };
+
+  const tabTitle = tab === 'model' ? 'مدل و ویرایش' : tab === 'loads' ? 'بارها و حالت‌ها' : 'نتایج تحلیل';
+  const tabSubtitle =
+    tab === 'model'
+      ? 'گره‌ها، اعضا، تکیه‌گاه‌ها و مصالح'
+      : tab === 'loads'
+        ? 'حالت‌ها، ترکیب‌ها و بارگذاری'
+        : 'خلاصه، جداول، پوش و مسیر محاسبه';
 
   return (
     <>
       <div className="app-shell">
         <header className="topbar">
           <div className="brand">
-            <Logo size={32} />
+            <Logo size={34} />
             <div className="brand-text">
-              <span className="brand-name">FrameGenius</span>
+              <span className="brand-name">
+                FrameGenius <span className="brand-version">v2</span>
+              </span>
               <span className="brand-sub">میزکار تحلیل قاب و خرپای دوبعدی</span>
             </div>
+          </div>
+
+          <div className="workflow-tabs" role="tablist" aria-label="بخش‌های میزکار">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'model'}
+              className={`workflow-tab ${tab === 'model' ? 'is-active' : ''}`}
+              onClick={() => setTab('model')}
+            >
+              <IconGrid size={16} />
+              <span>مدل</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'loads'}
+              className={`workflow-tab ${tab === 'loads' ? 'is-active' : ''}`}
+              onClick={() => setTab('loads')}
+            >
+              <IconLoads size={16} />
+              <span>بارها</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'results'}
+              className={`workflow-tab ${tab === 'results' ? 'is-active' : ''}`}
+              onClick={() => setTab('results')}
+            >
+              <IconTable size={16} />
+              <span>نتایج</span>
+            </button>
           </div>
 
           <div className="topbar-actions">
@@ -237,18 +421,22 @@ export default function App() {
               <button
                 type="button"
                 className="btn ghost"
-                aria-expanded={menuOpen}
+                aria-label="مثال‌ها"
+                aria-expanded={examplesOpen}
                 aria-haspopup="menu"
-                onClick={() => setMenuOpen((v) => !v)}
+                onClick={() => {
+                  setExamplesOpen((v) => !v);
+                  setExportOpen(false);
+                }}
               >
                 <IconLayers size={16} />
                 <span className="btn-label">مثال‌ها</span>
                 <IconChevron size={14} />
               </button>
-              {menuOpen ? (
+              {examplesOpen ? (
                 <>
-                  <div className="menu-backdrop" onClick={() => setMenuOpen(false)} />
-                  <div className="menu" role="menu">
+                  <div className="menu-backdrop" onClick={() => setExamplesOpen(false)} />
+                  <div className="menu menu-wide" role="menu">
                     <div className="menu-heading">نمونه‌های آماده</div>
                     {EXAMPLES.map((example) => (
                       <button
@@ -272,6 +460,82 @@ export default function App() {
               ) : null}
             </div>
 
+            <button type="button" className="btn ghost" aria-label="ورود JSON" title="بارگذاری مدل از فایل JSON" onClick={() => fileRef.current?.click()}>
+              <IconUpload size={16} />
+              <span className="btn-label">ورود JSON</span>
+            </button>
+            <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={importJson} />
+
+            <div className="menu-wrap">
+              <button
+                type="button"
+                className="btn ghost"
+                aria-label="خروجی"
+                aria-expanded={exportOpen}
+                aria-haspopup="menu"
+                title="خروجی JSON، CSV و DXF"
+                onClick={() => {
+                  setExportOpen((v) => !v);
+                  setExamplesOpen(false);
+                }}
+              >
+                <IconDownload size={16} />
+                <span className="btn-label">خروجی</span>
+                <IconChevron size={14} />
+              </button>
+              {exportOpen ? (
+                <>
+                  <div className="menu-backdrop" onClick={() => setExportOpen(false)} />
+                  <div className="menu" role="menu">
+                    <div className="menu-heading">مدل</div>
+                    <button type="button" role="menuitem" className="menu-item" onClick={exportJson}>
+                      <span className="menu-title">
+                        <IconFile size={15} /> مدل JSON
+                      </span>
+                      <span className="menu-sub">ذخیرهٔ کامل مدل، حالت‌ها و ترکیب‌ها</span>
+                    </button>
+                    <div className="menu-sep" />
+                    <div className="menu-heading">نتایج (CSV)</div>
+                    {[
+                      ['members.csv', 'نیروهای انتهایی اعضا'],
+                      ['stations.csv', 'ایستگاه‌های طول عضو'],
+                      ['reactions.csv', 'واکنش‌های تکیه‌گاهی'],
+                      ['displacements.csv', 'تغییرمکان گره‌ها'],
+                      ['envelope.csv', 'پوش اعضا'],
+                    ].map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        role="menuitem"
+                        className="menu-item"
+                        disabled={!full}
+                        onClick={() => exportCsv(key)}
+                      >
+                        <span className="menu-title">{label}</span>
+                        <span className="menu-sub" dir="ltr">
+                          {key}
+                        </span>
+                      </button>
+                    ))}
+                    <div className="menu-sep" />
+                    <div className="menu-heading">نقشهٔ DXF (R12)</div>
+                    <button type="button" role="menuitem" className="menu-item" disabled={!full} onClick={() => exportDxf('model')}>
+                      <span className="menu-title">مدل و بارها</span>
+                      <span className="menu-sub">اعضا، تکیه‌گاه‌ها، بارها و نشست‌ها</span>
+                    </button>
+                    <button type="button" role="menuitem" className="menu-item" disabled={!full} onClick={() => exportDxf('diagrams')}>
+                      <span className="menu-title">نمودارها و تغییرشکل</span>
+                      <span className="menu-sub">M، V، N فعال و شکل تغییرشکل‌یافته</span>
+                    </button>
+                    <button type="button" role="menuitem" className="menu-item" disabled={!full} onClick={() => exportDxf('envelope')}>
+                      <span className="menu-title">پوش نتایج</span>
+                      <span className="menu-sub">حداکثر و حداقل روی لایهٔ ENVELOPE</span>
+                    </button>
+                  </div>
+                </>
+              ) : null}
+            </div>
+
             <span className="topbar-divider" />
 
             <button type="button" className="icon-btn" title="واگرد (Ctrl+Z)" aria-label="واگرد" disabled={past.length === 0} onClick={undo}>
@@ -280,18 +544,24 @@ export default function App() {
             <button type="button" className="icon-btn" title="از نو (Ctrl+Shift+Z)" aria-label="از نو" disabled={future.length === 0} onClick={redo}>
               <IconRedo size={17} />
             </button>
-
-            <span className="topbar-divider" />
-
-            <button type="button" className="btn ghost" title="بارگذاری مدل از فایل JSON" onClick={() => fileRef.current?.click()}>
-              <IconUpload size={16} />
-              <span className="btn-label">ورود JSON</span>
+            <button
+              type="button"
+              className="icon-btn hide-sm"
+              title="کلیدهای میان‌بر (?)"
+              aria-label="کلیدهای میان‌بر"
+              onClick={() => setShortcutsOpen(true)}
+            >
+              <IconKeyboard size={17} />
             </button>
-            <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={importJson} />
-
-            <button type="button" className="btn ghost" title="ذخیرهٔ مدل به‌صورت فایل JSON" onClick={exportJson}>
-              <IconDownload size={16} />
-              <span className="btn-label">خروجی</span>
+            <button
+              type="button"
+              className="icon-btn hide-md"
+              title={panelOpen ? 'بستن پنل کنار' : 'باز کردن پنل کنار'}
+              aria-label="نمایش یا بستن پنل"
+              aria-pressed={panelOpen}
+              onClick={() => setPanelOpen((v) => !v)}
+            >
+              <IconSidebar size={17} />
             </button>
 
             <button type="button" className="btn primary" title="گزارش قابل چاپ تحلیل" onClick={openReport}>
@@ -305,7 +575,8 @@ export default function App() {
           <main className="canvas-area">
             <CanvasView
               model={model}
-              result={result}
+              result={activeResult}
+              envelope={activeEnvelope}
               error={error}
               selection={selection}
               onSelect={setSelection}
@@ -316,48 +587,57 @@ export default function App() {
               onModelChange={updateModel}
               fitKey={fitKey}
               svgRef={svgRef}
+              sources={sources}
+              viewSource={effectiveViewSource}
+              onViewSourceChange={setViewSource}
+              loadFactors={loadFactors}
             />
           </main>
 
-          <aside className="panel">
-            <div className="panel-tabs" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'results'}
-                className={tab === 'results' ? 'is-active' : ''}
-                onClick={() => setTab('results')}
-              >
-                نتایج تحلیل
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={tab === 'model'}
-                className={tab === 'model' ? 'is-active' : ''}
-                onClick={() => setTab('model')}
-              >
-                مدل و ویرایش
-              </button>
+          <aside className={`panel ${panelOpen ? '' : 'is-collapsed'}`}>
+            <div className="panel-head">
+              <div className="panel-head-text">
+                <div className="panel-title">{tabTitle}</div>
+                <div className="panel-sub">{tabSubtitle}</div>
+              </div>
+              <span className={`solver-pill ${error ? 'is-error' : 'is-ok'}`}>
+                <span className="solver-dot" />
+                {error ? 'خطا' : 'تحلیل زنده'}
+              </span>
             </div>
 
             <div className="model-strip">
-              <span className="model-strip-name" title={activeName}>
+              <span className="model-strip-name" title={model.name || 'مدل بدون عنوان'}>
                 {model.name || 'مدل بدون عنوان'}
               </span>
-              <span className={`solver-pill ${error ? 'is-error' : 'is-ok'}`}>
-                {error ? 'خطا' : 'تحلیل زنده'}
+              <span className="model-strip-meta">
+                {fmtInt(model.nodes.length)} گره · {fmtInt(model.elements.length)} عضو
               </span>
             </div>
 
             <div className="panel-body">
               {tab === 'results' ? (
                 <ResultsPanel
+                  key={exampleKey}
                   model={model}
-                  result={result}
+                  full={full}
+                  result={activeResult}
+                  envelope={activeEnvelope}
                   error={error}
+                  viewSource={effectiveViewSource}
+                  sources={sources}
                   diagram={diagram}
                   onDiagramChange={setDiagram}
+                  onSelect={setSelection}
+                  selection={selection}
+                  onViewSourceChange={setViewSource}
+                />
+              ) : tab === 'loads' ? (
+                <LoadsPanel
+                  model={model}
+                  activeCase={effectiveActiveCase}
+                  onActiveCaseChange={setActiveCase}
+                  onModelChange={updateModel}
                   onSelect={setSelection}
                   selection={selection}
                 />
@@ -369,7 +649,10 @@ export default function App() {
                   onDefaultsChange={setDefaults}
                   onModelChange={updateModel}
                   onDelete={deleteSelection}
-                  onSelect={setSelection}
+                  onDuplicate={duplicate}
+                  onOpenLoads={() => setTab('loads')}
+                  activeCase={effectiveActiveCase}
+                  onModelMetaChange={onModelMetaChange}
                 />
               )}
             </div>
@@ -378,6 +661,10 @@ export default function App() {
               <span>{fmtInt(model.nodes.length)} گره</span>
               <span className="dot-sep">·</span>
               <span>{fmtInt(model.elements.length)} عضو</span>
+              <span className="dot-sep">·</span>
+              <span>
+                {fmtInt(model.nodal_loads.length + model.distributed_loads.length + (model.point_loads?.length ?? 0))} بار
+              </span>
               <span className="dot-sep">·</span>
               <span>واحدها: kN، m، kN·m</span>
             </footer>
@@ -394,12 +681,17 @@ export default function App() {
       {reportOpen ? (
         <ReportModal
           model={model}
-          result={result}
+          full={full}
+          result={activeResult}
+          envelope={activeEnvelope}
+          viewSource={effectiveViewSource}
           error={error}
           svgMarkup={svgMarkup}
           onClose={() => setReportOpen(false)}
         />
       ) : null}
+
+      {shortcutsOpen ? <ShortcutsModal onClose={() => setShortcutsOpen(false)} /> : null}
     </>
   );
 }

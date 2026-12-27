@@ -1,0 +1,305 @@
+{
+  "name": "Portal frame with load cases, combinations and envelope",
+  "reference": "Superposition of the analytical portal-frame cases (D: beam UDL 20 kN/m; W: roof lateral 20 kN; axial deformation neglected, EA=1e9 kN): 1.25D+1.6W and 0.9D−1.0W; envelope max/min with governing combination",
+  "tolerance": 0.001,
+  "model": {
+    "name": "portal-combinations",
+    "load_cases": [
+      {
+        "name": "D",
+        "title": "Dead"
+      },
+      {
+        "name": "W",
+        "title": "Wind"
+      }
+    ],
+    "combinations": [
+      {
+        "name": "1.25D+1.6W",
+        "factors": {
+          "D": 1.25,
+          "W": 1.6
+        }
+      },
+      {
+        "name": "0.9D-1.0W",
+        "factors": {
+          "D": 0.9,
+          "W": -1.0
+        }
+      }
+    ],
+    "nodes": [
+      {
+        "id": 1,
+        "x": 0.0,
+        "y": 0.0
+      },
+      {
+        "id": 2,
+        "x": 0.0,
+        "y": 4.0
+      },
+      {
+        "id": 3,
+        "x": 6.0,
+        "y": 4.0
+      },
+      {
+        "id": 4,
+        "x": 6.0,
+        "y": 0.0
+      }
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "i": 1,
+        "j": 2,
+        "type": "frame",
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 2,
+        "i": 2,
+        "j": 3,
+        "type": "frame",
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
+        "hinge_i": false,
+        "hinge_j": false
+      },
+      {
+        "id": 3,
+        "i": 3,
+        "j": 4,
+        "type": "frame",
+        "E": 1000000000.0,
+        "A": 1.0,
+        "I": 0.000162,
+        "hinge_i": false,
+        "hinge_j": false
+      }
+    ],
+    "supports": [
+      {
+        "node": 1,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      },
+      {
+        "node": 4,
+        "ux": true,
+        "uy": true,
+        "rz": true
+      }
+    ],
+    "nodal_loads": [
+      {
+        "node": 2,
+        "fx": 20.0,
+        "fy": 0.0,
+        "mz": 0.0,
+        "load_case": "W"
+      }
+    ],
+    "distributed_loads": [
+      {
+        "element": 2,
+        "wx": 0.0,
+        "wy": -20.0,
+        "load_case": "D"
+      }
+    ]
+  },
+  "expect": {
+    "cases": {
+      "D": {
+        "reactions": [
+          {
+            "node": 1,
+            "rx": 16.875,
+            "ry": 60.0,
+            "rm": -22.5
+          },
+          {
+            "node": 4,
+            "rx": -16.875,
+            "ry": 60.0,
+            "rm": 22.5
+          }
+        ],
+        "member_moments": [
+          {
+            "element": 1,
+            "moment_i": 22.5,
+            "moment_j": -45.0
+          },
+          {
+            "element": 2,
+            "moment_i": -45.0,
+            "moment_j": -45.0
+          },
+          {
+            "element": 3,
+            "moment_i": -45.0,
+            "moment_j": 22.5
+          }
+        ],
+        "max_moment": 45.0,
+        "max_shear": 60.0,
+        "max_axial": 60.0
+      },
+      "W": {
+        "reactions": [
+          {
+            "node": 1,
+            "rx": -10.0,
+            "ry": -5.333333333333333,
+            "rm": 24.0
+          },
+          {
+            "node": 4,
+            "rx": -10.0,
+            "ry": 5.333333333333333,
+            "rm": 24.0
+          }
+        ],
+        "member_moments": [
+          {
+            "element": 1,
+            "moment_i": -24.0,
+            "moment_j": 16.0
+          },
+          {
+            "element": 2,
+            "moment_i": 16.0,
+            "moment_j": -16.0
+          },
+          {
+            "element": 3,
+            "moment_i": -16.0,
+            "moment_j": 24.0
+          }
+        ],
+        "max_moment": 24.0,
+        "max_shear": 10.0,
+        "max_axial": 10.0
+      }
+    },
+    "combinations": {
+      "1.25D+1.6W": {
+        "reactions": [
+          {
+            "node": 1,
+            "rx": 5.09375,
+            "ry": 66.46666666666667,
+            "rm": 10.275000000000006
+          },
+          {
+            "node": 4,
+            "rx": -37.09375,
+            "ry": 83.53333333333333,
+            "rm": 66.525
+          }
+        ],
+        "member_moments": [
+          {
+            "element": 1,
+            "moment_i": -10.275000000000006,
+            "moment_j": -30.65
+          },
+          {
+            "element": 2,
+            "moment_i": -30.65,
+            "moment_j": -81.85
+          },
+          {
+            "element": 3,
+            "moment_i": -81.85,
+            "moment_j": 66.525
+          }
+        ],
+        "max_moment": 81.85,
+        "max_shear": 83.53333333333333,
+        "max_axial": 83.53333333333333
+      },
+      "0.9D-1.0W": {
+        "reactions": [
+          {
+            "node": 1,
+            "rx": 25.1875,
+            "ry": 59.333333333333336,
+            "rm": -44.25
+          },
+          {
+            "node": 4,
+            "rx": -5.1875,
+            "ry": 48.666666666666664,
+            "rm": -3.75
+          }
+        ],
+        "member_moments": [
+          {
+            "element": 1,
+            "moment_i": 44.25,
+            "moment_j": -56.5
+          },
+          {
+            "element": 2,
+            "moment_i": -56.5,
+            "moment_j": -24.5
+          },
+          {
+            "element": 3,
+            "moment_i": -24.5,
+            "moment_j": -3.75
+          }
+        ],
+        "max_moment": 56.5,
+        "max_shear": 59.333333333333336,
+        "max_axial": 59.333333333333336
+      }
+    },
+    "envelope": {
+      "sources": [
+        "1.25D+1.6W",
+        "0.9D-1.0W"
+      ],
+      "moment_max": 66.525,
+      "moment_max_element": 3,
+      "moment_max_x": 4.0,
+      "moment_max_case": "1.25D+1.6W",
+      "moment_min": -81.85,
+      "moment_min_element": 2,
+      "moment_min_x": 6.0,
+      "moment_min_case": "1.25D+1.6W",
+      "shear_max": 83.53333333333333,
+      "shear_max_element": 2,
+      "shear_max_x": 6.0,
+      "shear_max_case": "1.25D+1.6W",
+      "shear_min": -66.46666666666667,
+      "shear_min_element": 2,
+      "shear_min_x": 0.0,
+      "shear_min_case": "1.25D+1.6W",
+      "axial_max": -5.1875,
+      "axial_max_element": 2,
+      "axial_max_x": 0.0,
+      "axial_max_case": "0.9D-1.0W",
+      "axial_min": -83.53333333333333,
+      "axial_min_element": 3,
+      "axial_min_x": 0.0,
+      "axial_min_case": "1.25D+1.6W",
+      "disp_max": 0.00084286163263672,
+      "disp_max_node": 2,
+      "disp_max_case": "1.25D+1.6W"
+    }
+  }
+}
