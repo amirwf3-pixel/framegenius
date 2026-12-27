@@ -118,7 +118,7 @@ export function LoadsPanel({
 
   const addCombo = () => {
     const factors: Record<string, number> = {};
-    if (caseNames[0]) factors[caseNames[0]] = 1.25;
+    if (caseNames[0]) factors[caseNames[0]] = caseNames.length === 1 ? 1.4 : 1.2;
     if (caseNames[1]) factors[caseNames[1]] = 1.6;
     onModelChange(addCombination(model, factors), true);
   };
@@ -255,8 +255,8 @@ export function LoadsPanel({
         </div>
         {(model.combinations ?? []).length === 0 ? (
           <p className="note">
-            ترکیبی تعریف نشده است؛ پوش نتایج روی حالت‌های بار ساخته می‌شود. با دکمهٔ «ترکیب‌های پیش‌فرض» قالب‌های
-            ۱٫۲۵D+۱٫۶L و ۰٫۹D±۱٫۰E اضافه می‌شوند.
+            ترکیبی تعریف نشده است؛ پوش نتایج روی حالت‌های بار ساخته می‌شود. با دکمهٔ «ترکیب‌های پیش‌فرض» ده قالب بسط‌یافته برای
+            حالت‌های D/L/W/E بر پایهٔ مبحث نهم (ویرایش پنجم، جدول ۹-۷-۱) مانند ۱٫۴D، ۱٫۲D+۱٫۶L و ۱٫۲D+۱٫۰L±۱٫۶W اضافه می‌شوند.
           </p>
         ) : (
           <div className="combo-list">

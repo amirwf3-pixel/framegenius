@@ -1,4 +1,4 @@
-import { shapeFunctions } from './stiffness';
+import { particularDisplacements, shapeFunctions } from './stiffness';
 import type { FModel, MemberResult } from './types';
 
 export interface Point {
@@ -39,6 +39,9 @@ export function deformedCurve(
       const [n1, n2, n3, n4, n5, n6] = shapeFunctions(xi);
       u = n1 * uI + n4 * uJ;
       v = n2 * vI + n3 * L * tI + n5 * vJ + n6 * L * tJ;
+      const [uP, vP] = particularDisplacements(member.loads, L, el.E, el.A, el.I, xi * L);
+      u += uP;
+      v += vP;
     }
     const dx = c * u - s * v;
     const dy = s * u + c * v;

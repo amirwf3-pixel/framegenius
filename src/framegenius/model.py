@@ -173,9 +173,14 @@ class Model:
 
 
 DEFAULT_COMBINATION_TEMPLATES: tuple[tuple[str, tuple[tuple[str, float], ...]], ...] = (
-    ("1.25D+1.6L", (("D", 1.25), ("L", 1.6))),
-    ("1.25D+1.6L+1.6W", (("D", 1.25), ("L", 1.6), ("W", 1.6))),
-    ("1.25D+1.6L-1.6W", (("D", 1.25), ("L", 1.6), ("W", -1.6))),
+    ("1.4D", (("D", 1.4),)),
+    ("1.2D+1.6L", (("D", 1.2), ("L", 1.6))),
+    ("1.2D+1.0L+1.6W", (("D", 1.2), ("L", 1.0), ("W", 1.6))),
+    ("1.2D+1.0L-1.6W", (("D", 1.2), ("L", 1.0), ("W", -1.6))),
+    ("1.2D+1.0L+1.0E", (("D", 1.2), ("L", 1.0), ("E", 1.0))),
+    ("1.2D+1.0L-1.0E", (("D", 1.2), ("L", 1.0), ("E", -1.0))),
+    ("0.9D+1.6W", (("D", 0.9), ("W", 1.6))),
+    ("0.9D-1.6W", (("D", 0.9), ("W", -1.6))),
     ("0.9D+1.0E", (("D", 0.9), ("E", 1.0))),
     ("0.9D-1.0E", (("D", 0.9), ("E", -1.0))),
 )
@@ -204,7 +209,7 @@ def format_factor(value: float) -> str:
 
 
 def combination_name(factors: Sequence[tuple[str, float]]) -> str:
-    """Build a readable combination label such as ``1.25D+1.6L-1.6W``."""
+    """Build a readable combination label such as ``1.2D+1.0L-1.6W``."""
     parts: list[str] = []
     for case, value in factors:
         if value == 0.0:
@@ -221,7 +226,12 @@ def combination_name(factors: Sequence[tuple[str, float]]) -> str:
 
 
 def default_combinations_for(case_names: Sequence[str]) -> tuple[Combination, ...]:
-    """Sample combinations filtered to the load cases present in the model."""
+    """Expanded D/L/W/E templates based on Mabhas 9 (5th ed., table 9-7-1), filtered to the cases present.
+
+    Table 9-7-1 has seven equations including Lr/S/R terms; this application has
+    no Lr/S/R load cases, so those terms are omitted and reversible W/E
+    directions are listed separately (see ``docs/load-combinations.md``).
+    """
     available = set(case_names)
     out: list[Combination] = []
     for name, factors in DEFAULT_COMBINATION_TEMPLATES:
@@ -229,6 +239,6 @@ def default_combinations_for(case_names: Sequence[str]) -> tuple[Combination, ..
             out.append(Combination(name=name, factors=factors))
     if not out and case_names:
         first = case_names[0]
-        factors = ((first, 1.25),)
+        factors = ((first, 1.4),)
         out.append(Combination(name=combination_name(factors), factors=factors))
     return tuple(out)

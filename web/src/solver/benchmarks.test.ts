@@ -195,6 +195,11 @@ function checkEnvelope(env: Envelope, exp: Record<string, number | string | null
     expect(close(disp.value, exp.disp_max, tol), `disp_max = ${disp.value} vs ${exp.disp_max}`).toBe(true);
   }
   if ('disp_max_node' in exp) expect(disp.node).toBe(exp.disp_max_node);
+  if ('disp_max_element' in exp) expect(disp.element).toBe(exp.disp_max_element);
+  if ('disp_max_x' in exp) {
+    expect(disp.x, 'disp_max_x').not.toBeNull();
+    expect(close(disp.x as number, exp.disp_max_x as number, tol), `disp_max_x = ${disp.x} vs ${exp.disp_max_x}`).toBe(true);
+  }
   if ('disp_max_case' in exp) expect(disp.case).toBe(exp.disp_max_case);
 }
 

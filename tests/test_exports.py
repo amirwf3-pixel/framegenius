@@ -39,7 +39,7 @@ def test_csv_exports_for_simply_supported_beam() -> None:
     displacements = _rows(files["displacements.csv"])
     assert len(displacements) == 3
     mid = next(r for r in displacements if r["node"] == "2")
-    assert float(mid["uy_mm"]) == pytest.approx(-2.083333, abs=1e-4)
+    assert float(mid["uy_mm"]) == pytest.approx(-2.427848, abs=1e-4)
 
 
 def test_csv_exports_for_cases_and_envelope() -> None:
@@ -48,13 +48,39 @@ def test_csv_exports_for_cases_and_envelope() -> None:
     files = results_csv(full)
     members = _rows(files["members.csv"])
     sources = {r["source"] for r in members}
-    assert {"D", "L", "W", "E", "1.25D+1.6L", "1.25D+1.6L+1.6W", "1.25D+1.6L-1.6W", "0.9D+1.0E", "0.9D-1.0E"} <= sources
+    assert {
+        "D",
+        "L",
+        "W",
+        "E",
+        "1.4D",
+        "1.2D+1.6L",
+        "1.2D+1.0L+1.6W",
+        "1.2D+1.0L-1.6W",
+        "1.2D+1.0L+1.0E",
+        "1.2D+1.0L-1.0E",
+        "0.9D+1.6W",
+        "0.9D-1.6W",
+        "0.9D+1.0E",
+        "0.9D-1.0E",
+    } <= sources
     env = _rows(files["envelope.csv"])
     assert len(env) == 3
-    assert env[0]["moment_max_source"] in {"1.25D+1.6L", "1.25D+1.6L+1.6W", "1.25D+1.6L-1.6W", "0.9D+1.0E", "0.9D-1.0E"}
+    assert env[0]["moment_max_source"] in {
+        "1.4D",
+        "1.2D+1.6L",
+        "1.2D+1.0L+1.6W",
+        "1.2D+1.0L-1.6W",
+        "1.2D+1.0L+1.0E",
+        "1.2D+1.0L-1.0E",
+        "0.9D+1.6W",
+        "0.9D-1.6W",
+        "0.9D+1.0E",
+        "0.9D-1.0E",
+    }
     assert float(env[0]["length_m"]) == pytest.approx(4.0)
     # every source has 3 member rows
-    assert len(members) == 9 * 3
+    assert len(members) == 14 * 3
     # envelope csv matches the envelope summary
     assert envelope_csv(full).startswith("element,length_m,moment_max_kNm")
     assert members_csv(full).startswith("source,kind,element")
@@ -65,7 +91,7 @@ def test_csv_exports_for_cases_and_envelope() -> None:
 def test_dxf_contains_layers_and_entities() -> None:
     model = load_model(ROOT / "examples" / "frame-combinations.json")
     full = analyze_full(model)
-    combo = next(cr.result for cr in full.combinations if cr.name == "1.25D+1.6L+1.6W")
+    combo = next(cr.result for cr in full.combinations if cr.name == "1.2D+1.0L+1.6W")
     dxf = model_dxf(model, result=combo, diagrams=("moment", "shear"), source=combo.load_case)
     assert dxf.startswith("0\nSECTION\n2\nHEADER")
     assert dxf.rstrip().endswith("EOF")
@@ -75,7 +101,7 @@ def test_dxf_contains_layers_and_entities() -> None:
     assert dxf.count("\nLINE\n") > 10
     assert dxf.count("\nPOLYLINE\n") > 5
     assert dxf.count("\nTEXT\n") > 5
-    assert "1.25D+1.6L+1.6W" not in dxf  # ASCII labels only
+    assert "1.2D+1.0L+1.6W" not in dxf  # ASCII labels only
     assert "kN" in dxf
 
 
@@ -92,7 +118,7 @@ def test_dxf_with_ezdxf_if_available(tmp_path: Path) -> None:
     ezdxf = pytest.importorskip("ezdxf")
     model = load_model(ROOT / "examples" / "frame-combinations.json")
     full = analyze_full(model)
-    combo = next(cr.result for cr in full.combinations if cr.name == "1.25D+1.6L")
+    combo = next(cr.result for cr in full.combinations if cr.name == "1.2D+1.6L")
     dxf = model_dxf(model, result=combo, diagrams=("moment", "shear", "axial"), source=combo.load_case)
     path = tmp_path / "model.dxf"
     path.write_text(dxf, encoding="ascii")

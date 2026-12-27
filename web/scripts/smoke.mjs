@@ -66,7 +66,7 @@ check('workflow tabs are present', (await page.getByRole('tab', { name: 'مدل'
 
 // 2 ─ every bundled example loads and solves
 const exampleChecks = [
-  [/^قاب پرتال /, { nodes: 4, elements: 3 }],
+  [/^قاب یک‌دهانه /, { nodes: 4, elements: 3 }],
   [/^تیر ساده /, { nodes: 3, elements: 2 }],
   [/^تیر طره‌ای /, { nodes: 2, elements: 1 }],
   [/^خرپای وارن /, { nodes: 5, elements: 7 }],
@@ -99,7 +99,7 @@ check('inclined support angle is drawn', (await page.locator('.support-angle-lab
 // 4 ─ combinations, envelope and trace
 await pickExample(/^حالت‌ها و ترکیب‌های بار /);
 check('combinations example opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
-check('source table lists 4 cases + 5 combinations', (await page.locator('.source-table tbody tr').count()) === 9);
+check('source table lists 4 cases + 10 combinations', (await page.locator('.source-table tbody tr').count()) === 14);
 check('envelope banner is shown', (await page.locator('.status-banner.is-info').count()) === 1);
 await page.getByRole('tab', { name: 'پوش', exact: true }).click();
 await settle(200);
@@ -110,9 +110,9 @@ check('trace shows the stiffness matrix', (await page.locator('.matrix-table').c
 check('trace shows the equilibrium check', (await page.locator('.status-banner.is-ok').count()) === 1);
 await page.getByRole('tab', { name: 'خلاصه', exact: true }).click();
 await settle(150);
-await page.locator('.view-select select').selectOption('1.25D+1.6L+1.6W');
+await page.locator('.view-select select').selectOption('1.2D+1.0L+1.6W');
 await settle(250);
-check('switching to a combination updates the view', (await page.locator('.view-factors').innerText()).replace(/\s+/g, '').includes('1.25D+1.6L+1.6W'));
+check('switching to a combination updates the view', (await page.locator('.view-factors').innerText()).replace(/\s+/g, '').includes('1.2D+1.0L+1.6W'));
 check('combination view stays in equilibrium', (await page.locator('.status-banner.is-ok').count()) === 1);
 
 // 5 ─ blank model, drawing tools, supports, loads, undo
@@ -186,10 +186,10 @@ await settle(250);
 check('third load case added', (await page.locator('.case-row').count()) === 3);
 await page.getByRole('button', { name: /افزودن ترکیب/ }).click();
 await settle(250);
-check('combination added with a generated name', (await page.locator('.combo-name').first().innerText()).trim() === '1.25D+1.6L');
+check('combination added with a generated name', (await page.locator('.combo-name').first().innerText()).trim() === '1.2D+1.6L');
 await page.getByRole('button', { name: /ترکیب‌های پیش‌فرض/ }).click();
 await settle(250);
-check('default combination templates added', (await page.locator('.combo-card').count()) === 3, String(await page.locator('.combo-card').count()));
+check('default combination templates added', (await page.locator('.combo-card').count()) === 6, String(await page.locator('.combo-card').count()));
 await group('بارهای گسترده').getByRole('button', { name: /افزودن/ }).click();
 await settle(250);
 const distCard = group('بارهای گسترده').locator('.load-card').first();
@@ -242,7 +242,7 @@ check('concrete preset computes E from f\'c', eAfterConcrete.startsWith('25.74')
 await page.getByRole('tab', { name: 'مستطیلی', exact: true }).click();
 await settle(250);
 const aAfterRect = await group('مشخصات مقطع').locator('.field').nth(1).locator('input').inputValue();
-check('rectangular preset computes A from b × h', aAfterRect === '1500', aAfterRect);
+check('rectangular preset computes A from b × h', aAfterRect === '1800', aAfterRect);
 
 // 8 ─ support presets and settlement in the inspector
 await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
@@ -271,7 +271,7 @@ await settle(250);
 check('support restored to pin', (await page.locator('.solver-pill.is-ok').count()) === 1);
 
 // 9 ─ exports: JSON, CSV, DXF
-await pickExample(/^قاب پرتال /);
+await pickExample(/^قاب یک‌دهانه /);
 await openExport();
 const jsonFile = await downloadVia(/مدل JSON/);
 check('JSON export downloads a valid model', jsonFile.name === 'framegenius-model.json' && JSON.parse(jsonFile.text).nodes.length === 4);
@@ -361,11 +361,11 @@ function largeFrame(stories, bays) {
     description: 'مدل بزرگ برای آزمون کارایی',
     load_cases: [{ name: 'D' }, { name: 'L' }, { name: 'W' }],
     combinations: [
-      { name: '1.25D+1.6L', factors: { D: 1.25, L: 1.6 } },
-      { name: '1.25D+1.6L+1.6W', factors: { D: 1.25, L: 1.6, W: 1.6 } },
-      { name: '1.25D+1.6L-1.6W', factors: { D: 1.25, L: 1.6, W: -1.6 } },
-      { name: '0.9D+1.0W', factors: { D: 0.9, W: 1 } },
-      { name: '0.9D-1.0W', factors: { D: 0.9, W: -1 } },
+      { name: '1.2D+1.6L', factors: { D: 1.2, L: 1.6 } },
+      { name: '1.2D+1.0L+1.6W', factors: { D: 1.2, L: 1.0, W: 1.6 } },
+      { name: '1.2D+1.0L-1.6W', factors: { D: 1.2, L: 1.0, W: -1.6 } },
+      { name: '0.9D+1.6W', factors: { D: 0.9, W: 1.6 } },
+      { name: '0.9D-1.6W', factors: { D: 0.9, W: -1.6 } },
     ],
     nodes,
     elements,

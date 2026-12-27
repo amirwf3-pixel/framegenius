@@ -60,7 +60,7 @@ describe('CSV exports', () => {
     const displacements = parseCsv(files['displacements.csv']);
     expect(displacements).toHaveLength(3);
     const mid = displacements.find((r) => r.node === '2');
-    expect(Number(mid?.uy_mm)).toBeCloseTo(-2.083333, 4);
+    expect(Number(mid?.uy_mm)).toBeCloseTo(-2.427848, 4);
   });
 
   it('exports cases, combinations and the envelope', () => {
@@ -74,9 +74,14 @@ describe('CSV exports', () => {
       'L',
       'W',
       'E',
-      '1.25D+1.6L',
-      '1.25D+1.6L+1.6W',
-      '1.25D+1.6L-1.6W',
+      '1.4D',
+      '1.2D+1.6L',
+      '1.2D+1.0L+1.6W',
+      '1.2D+1.0L-1.6W',
+      '1.2D+1.0L+1.0E',
+      '1.2D+1.0L-1.0E',
+      '0.9D+1.6W',
+      '0.9D-1.6W',
       '0.9D+1.0E',
       '0.9D-1.0E',
     ]) {
@@ -85,7 +90,7 @@ describe('CSV exports', () => {
     const env = parseCsv(files['envelope.csv']);
     expect(env).toHaveLength(3);
     expect(env[0].length_m).toBe('4');
-    expect(members).toHaveLength(9 * 3);
+    expect(members).toHaveLength(14 * 3);
     expect(envelopeCsv(full).startsWith('element,length_m,moment_max_kNm')).toBe(true);
     expect(membersCsv(full).startsWith('source,kind,element')).toBe(true);
     expect(stationsCsv(full).startsWith('source,kind,element,x_m')).toBe(true);
@@ -97,7 +102,7 @@ describe('DXF export', () => {
   it('contains layers and entities', () => {
     const model = loadExample('frame-combinations.json');
     const full = analyzeFull(model);
-    const combo = full.combinations.find((cr) => cr.name === '1.25D+1.6L+1.6W')?.result;
+    const combo = full.combinations.find((cr) => cr.name === '1.2D+1.0L+1.6W')?.result;
     expect(combo).toBeDefined();
     if (!combo) return;
     const dxf = modelDxf(model, {
@@ -115,7 +120,7 @@ describe('DXF export', () => {
     expect(dxf.split('\nLINE\n').length - 1).toBeGreaterThan(10);
     expect(dxf.split('\nPOLYLINE\n').length - 1).toBeGreaterThan(5);
     expect(dxf.split('\nTEXT\n').length - 1).toBeGreaterThan(5);
-    expect(dxf.includes('1.25D+1.6L+1.6W')).toBe(false);
+    expect(dxf.includes('1.2D+1.0L+1.6W')).toBe(false);
     expect(dxf.includes('kN')).toBe(true);
   });
 

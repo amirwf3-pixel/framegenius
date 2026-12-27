@@ -71,8 +71,8 @@
         "element": 1,
         "moment_max": 50.639452948436166,
         "moment_max_x": 2.8989794855663567,
-        "shear_max": 20.000000000000004,
-        "shear_min": -25.0
+        "shear_max": 25.0,
+        "shear_min": -20.0
       }
     ],
     "max_moment": 50.639452948436166,

@@ -122,14 +122,13 @@ export default function App() {
 
   const effectiveViewSource = useMemo(() => {
     if (!full) return viewSource;
-    if (viewSource === 'envelope' && (full.combinations.length > 0 || full.cases.length > 1)) return 'envelope';
+    if (viewSource === 'envelope') return 'envelope';
     if (full.results.some((cr) => cr.name === viewSource)) return viewSource;
     return full.combinations.length > 0 ? 'envelope' : (full.cases[0]?.name ?? 'D');
   }, [full, viewSource]);
 
   const isEnvelope = effectiveViewSource === 'envelope' && full !== null;
   const activeResult = isEnvelope ? null : (full?.results.find((cr) => cr.name === effectiveViewSource)?.result ?? full?.primary ?? null);
-  const activeEnvelope = isEnvelope ? full?.envelope ?? null : null;
 
   const loadFactors = useMemo<Record<string, number>>(() => {
     const out: Record<string, number> = {};
@@ -576,7 +575,7 @@ export default function App() {
             <CanvasView
               model={model}
               result={activeResult}
-              envelope={activeEnvelope}
+              envelope={full?.envelope ?? null}
               error={error}
               selection={selection}
               onSelect={setSelection}
@@ -622,7 +621,6 @@ export default function App() {
                   model={model}
                   full={full}
                   result={activeResult}
-                  envelope={activeEnvelope}
                   error={error}
                   viewSource={effectiveViewSource}
                   sources={sources}
@@ -683,7 +681,7 @@ export default function App() {
           model={model}
           full={full}
           result={activeResult}
-          envelope={activeEnvelope}
+          envelope={full?.envelope ?? null}
           viewSource={effectiveViewSource}
           error={error}
           svgMarkup={svgMarkup}

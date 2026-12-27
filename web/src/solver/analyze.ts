@@ -10,8 +10,10 @@ import {
   localFrameStiffness,
   localTrussStiffness,
   matvec,
+  particularDisplacements,
   recoverReleased,
   sampleAt,
+  shapeFunctions,
   stationGrid,
   transformation,
   transpose,
@@ -98,10 +100,19 @@ export function combinationName(factors: Array<[string, number]>): string {
   return parts.join('') || '0';
 }
 
+// Expanded D/L/W/E templates based on Mabhas 9 (5th ed., table 9-7-1).
+// Table 9-7-1 has seven equations including Lr/S/R terms; those load cases are
+// not supported here, so the terms are omitted and reversible W/E directions
+// are listed separately. See docs/load-combinations.md.
 export const DEFAULT_COMBINATION_TEMPLATES: Array<{ name: string; factors: Array<[string, number]> }> = [
-  { name: '1.25D+1.6L', factors: [['D', 1.25], ['L', 1.6]] },
-  { name: '1.25D+1.6L+1.6W', factors: [['D', 1.25], ['L', 1.6], ['W', 1.6]] },
-  { name: '1.25D+1.6L-1.6W', factors: [['D', 1.25], ['L', 1.6], ['W', -1.6]] },
+  { name: '1.4D', factors: [['D', 1.4]] },
+  { name: '1.2D+1.6L', factors: [['D', 1.2], ['L', 1.6]] },
+  { name: '1.2D+1.0L+1.6W', factors: [['D', 1.2], ['L', 1.0], ['W', 1.6]] },
+  { name: '1.2D+1.0L-1.6W', factors: [['D', 1.2], ['L', 1.0], ['W', -1.6]] },
+  { name: '1.2D+1.0L+1.0E', factors: [['D', 1.2], ['L', 1.0], ['E', 1.0]] },
+  { name: '1.2D+1.0L-1.0E', factors: [['D', 1.2], ['L', 1.0], ['E', -1.0]] },
+  { name: '0.9D+1.6W', factors: [['D', 0.9], ['W', 1.6]] },
+  { name: '0.9D-1.6W', factors: [['D', 0.9], ['W', -1.6]] },
   { name: '0.9D+1.0E', factors: [['D', 0.9], ['E', 1.0]] },
   { name: '0.9D-1.0E', factors: [['D', 0.9], ['E', -1.0]] },
 ];
@@ -116,8 +127,8 @@ export function defaultCombinationsFor(caseNames: string[]): FCombination[] {
   }
   if (out.length === 0 && caseNames.length > 0) {
     const first = caseNames[0];
-    const factors: Array<[string, number]> = [[first, 1.25]];
-    out.push({ name: combinationName(factors), factors: { [first]: 1.25 } });
+    const factors: Array<[string, number]> = [[first, 1.4]];
+    out.push({ name: combinationName(factors), factors: { [first]: 1.4 } });
   }
   return out;
 }
@@ -578,6 +589,7 @@ function memberResults(prep: Prepared, dG: number[], loadsByEl: Map<number, Loca
       localDisplacements: dLocal,
       nodeForces: fGlobal,
       stations: st,
+      loads,
     };
   });
 }
@@ -713,12 +725,95 @@ function nodeRange(
   return { max: bestMax ?? zero, min: bestMin ?? zero };
 }
 
-function buildSummary(caseName: string, nodes: NodeResult[], members: MemberResult[]): Summary {
-  let disp: Extreme | null = null;
-  for (const n of nodes) {
-    const mag = Math.hypot(n.ux, n.uy);
-    if (disp === null || mag > disp.value) {
-      disp = { value: mag, element: null, x: null, node: n.node, case: caseName };
+function memberDisplacementAt(member: MemberResult, el: FElement, x: number): number {
+  const L = member.length;
+  const xi = x / L;
+  const [uI, vI, tI, uJ, vJ, tJ] = member.localDisplacements;
+  let u: number;
+  let v: number;
+  if (member.kind === 'truss') {
+    u = (1 - xi) * uI + xi * uJ;
+    v = (1 - xi) * vI + xi * vJ;
+  } else {
+    const [n1, n2, n3, n4, n5, n6] = shapeFunctions(xi);
+    u = n1 * uI + n4 * uJ;
+    v = n2 * vI + n3 * L * tI + n5 * vJ + n6 * L * tJ;
+    const [uP, vP] = particularDisplacements(member.loads, L, el.E, el.A, el.I, x);
+    u += uP;
+    v += vP;
+  }
+  const c = Math.cos(member.angle);
+  const s = Math.sin(member.angle);
+  return Math.hypot(c * u - s * v, s * u + c * v);
+}
+
+function maxMemberDisplacement(members: MemberResult[], model: FModel, caseName: string): Extreme {
+  const elements = new Map(model.elements.map((e) => [e.id, e]));
+  let best: { value: number; member: MemberResult; x: number } | null = null;
+  for (const member of members) {
+    const el = elements.get(member.element);
+    if (!el) continue;
+    const L = member.length;
+    const xs = member.stations.map((s) => s.x);
+    const n = 17;
+    for (let i = 0; i < n; i += 1) xs.push((L * i) / (n - 1));
+    const uniq = [...new Set(xs)].sort((a, b) => a - b);
+    const vals = uniq.map((x) => memberDisplacementAt(member, el, x));
+    let idx = 0;
+    for (let i = 1; i < vals.length; i += 1) if (vals[i] > vals[idx]) idx = i;
+    let xBest = uniq[idx];
+    let vBest = vals[idx];
+    const lo = idx > 0 ? uniq[idx - 1] : uniq[idx];
+    const hi = idx + 1 < uniq.length ? uniq[idx + 1] : uniq[idx];
+    if (hi > lo) {
+      const gr = (Math.sqrt(5) - 1) / 2;
+      let a = lo;
+      let b = hi;
+      let c = b - gr * (b - a);
+      let d = a + gr * (b - a);
+      let fc = memberDisplacementAt(member, el, c);
+      let fd = memberDisplacementAt(member, el, d);
+      for (let it = 0; it < 28; it += 1) {
+        if (fc > fd) {
+          b = d;
+          d = c;
+          fd = fc;
+          c = b - gr * (b - a);
+          fc = memberDisplacementAt(member, el, c);
+        } else {
+          a = c;
+          c = d;
+          fc = fd;
+          d = a + gr * (b - a);
+          fd = memberDisplacementAt(member, el, d);
+        }
+      }
+      const xRef = 0.5 * (a + b);
+      const vRef = memberDisplacementAt(member, el, xRef);
+      if (vRef > vBest) {
+        xBest = xRef;
+        vBest = vRef;
+      }
+    }
+    if (best === null || vBest > best.value) best = { value: vBest, member, x: xBest };
+  }
+  if (best === null) return { value: 0, element: null, x: null, node: null, case: caseName };
+  const el = elements.get(best.member.element) as FElement;
+  const tol = 1e-9 * Math.max(best.member.length, 1);
+  let node: number | null = null;
+  if (best.x <= tol) node = el.i;
+  else if (best.member.length - best.x <= tol) node = el.j;
+  return { value: best.value, element: best.member.element, x: best.x, node, case: caseName };
+}
+
+function buildSummary(caseName: string, nodes: NodeResult[], members: MemberResult[], model: FModel): Summary {
+  let disp = maxMemberDisplacement(members, model, caseName);
+  if (disp.value <= 0) {
+    for (const n of nodes) {
+      const mag = Math.hypot(n.ux, n.uy);
+      if (mag > disp.value) {
+        disp = { value: mag, element: null, x: null, node: n.node, case: caseName };
+      }
     }
   }
   return {
@@ -728,7 +823,7 @@ function buildSummary(caseName: string, nodes: NodeResult[], members: MemberResu
     ux: nodeRange(nodes, 'ux', caseName),
     uy: nodeRange(nodes, 'uy', caseName),
     rz: nodeRange(nodes, 'rz', caseName),
-    displacement: disp ?? { value: 0, element: null, x: null, node: null, case: caseName },
+    displacement: disp,
     rx: nodeRange(nodes, 'rx', caseName, true),
     ry: nodeRange(nodes, 'ry', caseName, true),
     rm: nodeRange(nodes, 'rm', caseName, true),
@@ -762,12 +857,11 @@ function solveCase(prep: Prepared, caseName: string): AnalysisResult {
     nodes,
     new Map([[caseName, 1]]),
   );
-  let maxDisplacement = 0;
   let maxRotation = 0;
   for (const nr of nodes) {
-    maxDisplacement = Math.max(maxDisplacement, Math.hypot(nr.ux, nr.uy));
     maxRotation = Math.max(maxRotation, Math.abs(nr.rz));
   }
+  const summary = buildSummary(caseName, nodes, members, prep.model);
   const inactiveDofs = prep.inactive.map((i) => `node ${prep.nodeIds[Math.floor(i / 3)]}:${DOF_NAMES[i % 3]}`);
   return {
     loadCase: caseName,
@@ -776,13 +870,13 @@ function solveCase(prep: Prepared, caseName: string): AnalysisResult {
     nodes,
     members,
     equilibrium,
-    maxDisplacement,
+    maxDisplacement: summary.displacement.value,
     maxRotation,
     maxMoment: maxAbsStations(members, 'moment'),
     maxShear: maxAbsStations(members, 'shear'),
     maxAxial: maxAbsStations(members, 'axial'),
     inactiveDofs,
-    summary: buildSummary(caseName, nodes, members),
+    summary,
   };
 }
 
@@ -793,11 +887,11 @@ function refineGrid(prep: Prepared, results: AnalysisResult[]): Map<number, numb
     const base = prep.stationXs.get(eid) ?? [];
     const extra: number[] = [];
     for (const res of results) {
-      const loads = prep.caseLoads.get(res.loadCase)?.get(eid) ?? EMPTY_LOADS;
-      if (loads.distributed.length === 0 && loads.points.length === 0) continue;
       const member = res.members.find((m) => m.element === eid);
       if (!member) continue;
-      const fLocal = [-member.axialI, -member.shearI, -member.momentI, 0, 0, 0];
+      const loads = member.loads;
+      if (loads.distributed.length === 0 && loads.points.length === 0) continue;
+      const fLocal = [-member.axialI, member.shearI, -member.momentI, 0, 0, 0];
       extra.push(...zeroShearPoints(fLocal, loads, g.length));
     }
     if (extra.length === 0) {
@@ -816,12 +910,11 @@ function refineGrid(prep: Prepared, results: AnalysisResult[]): Map<number, numb
 }
 
 function refineResult(prep: Prepared, result: AnalysisResult, grid: Map<number, number[]>): AnalysisResult {
-  const loadsByEl = result.kind === 'case' ? prep.caseLoads.get(result.loadCase) : undefined;
   const members = result.members.map((m) => {
     const xs = grid.get(m.element);
     if (!xs) return m;
-    const loads = loadsByEl?.get(m.element) ?? EMPTY_LOADS;
-    const fLocal = [-m.axialI, -m.shearI, -m.momentI, 0, 0, 0];
+    const loads = m.loads;
+    const fLocal = [-m.axialI, m.shearI, -m.momentI, 0, 0, 0];
     const st: Station[] = sampleAt(fLocal, loads, xs);
     const first = st[0];
     const last = st[st.length - 1];
@@ -836,17 +929,20 @@ function refineResult(prep: Prepared, result: AnalysisResult, grid: Map<number, 
       stations: st,
     };
   });
+  const summary = buildSummary(result.loadCase, result.nodes, members, prep.model);
   return {
     ...result,
     members,
+    maxDisplacement: summary.displacement.value,
     maxMoment: maxAbsStations(members, 'moment'),
     maxShear: maxAbsStations(members, 'shear'),
     maxAxial: maxAbsStations(members, 'axial'),
-    summary: buildSummary(result.loadCase, result.nodes, members),
+    summary,
   };
 }
 
 function combineResults(
+  model: FModel,
   caseResults: Map<string, AnalysisResult>,
   combo: FCombination,
 ): AnalysisResult {
@@ -886,6 +982,8 @@ function combineResults(
     const ld = new Array<number>(6).fill(0);
     const nf = new Array<number>(6).fill(0);
     const stationVals: Array<Array<[number, number, number]>> = [];
+    const dist: Trapezoid[] = [];
+    const pts: PointForce[] = [];
     for (const [name, alpha] of factors) {
       const mr = (caseResults.get(name) as AnalysisResult).members[idx];
       axialI += alpha * mr.axialI;
@@ -897,6 +995,19 @@ function combineResults(
       for (let k = 0; k < 6; k += 1) {
         ld[k] += alpha * mr.localDisplacements[k];
         nf[k] += alpha * mr.nodeForces[k];
+      }
+      for (const tr of mr.loads.distributed) {
+        dist.push({
+          a: tr.a,
+          b: tr.b,
+          wx1: alpha * tr.wx1,
+          wx2: alpha * tr.wx2,
+          wy1: alpha * tr.wy1,
+          wy2: alpha * tr.wy2,
+        });
+      }
+      for (const pf of mr.loads.points) {
+        pts.push({ a: pf.a, px: alpha * pf.px, py: alpha * pf.py });
       }
       stationVals.push(mr.stations.map((s) => [alpha * s.axial, alpha * s.shear, alpha * s.moment]));
     }
@@ -922,6 +1033,7 @@ function combineResults(
       localDisplacements: ld,
       nodeForces: nf,
       stations,
+      loads: { distributed: dist, points: pts },
     };
   });
   let sumFx = 0;
@@ -944,12 +1056,11 @@ function combineResults(
     ok: residual / scale <= 1e-6,
     scale,
   };
-  let maxDisplacement = 0;
   let maxRotation = 0;
   for (const nr of nodes) {
-    maxDisplacement = Math.max(maxDisplacement, Math.hypot(nr.ux, nr.uy));
     maxRotation = Math.max(maxRotation, Math.abs(nr.rz));
   }
+  const summary = buildSummary(combo.name, nodes, members, model);
   return {
     loadCase: combo.name,
     kind: 'combination',
@@ -957,13 +1068,13 @@ function combineResults(
     nodes,
     members,
     equilibrium,
-    maxDisplacement,
+    maxDisplacement: summary.displacement.value,
     maxRotation,
     maxMoment: maxAbsStations(members, 'moment'),
     maxShear: maxAbsStations(members, 'shear'),
     maxAxial: maxAbsStations(members, 'axial'),
     inactiveDofs: first.inactiveDofs,
-    summary: buildSummary(combo.name, nodes, members),
+    summary,
   };
 }
 
@@ -1082,7 +1193,7 @@ function buildEnvelope(sources: CaseResult[]): Envelope {
   for (let i = 0; i < results.length; i += 1) {
     const e = results[i].summary.displacement;
     if (dispBest === null || e.value > dispBest.value) {
-      dispBest = { value: e.value, element: null, x: null, node: e.node, case: names[i] };
+      dispBest = { value: e.value, element: e.element, x: e.x, node: e.node, case: names[i] };
     }
   }
   const summary: Summary = {
@@ -1129,13 +1240,22 @@ export function analyzeFull(model: FModel, stations = 33): FullAnalysis {
   }
   const combinations: CaseResult[] = [];
   for (const combo of model.combinations ?? []) {
-    const res = combineResults(caseResults, combo);
+    const res = combineResults(model, caseResults, combo);
     combinations.push({
       name: combo.name,
       kind: 'combination',
       factors: Object.entries(combo.factors),
       result: res,
     });
+  }
+  if (combinations.length > 0) {
+    const gridAll = refineGrid(prep, [...cases.map((cr) => cr.result), ...combinations.map((cr) => cr.result)]);
+    for (let i = 0; i < cases.length; i += 1) {
+      cases[i] = { ...cases[i], result: refineResult(prep, cases[i].result, gridAll) };
+    }
+    for (let i = 0; i < combinations.length; i += 1) {
+      combinations[i] = { ...combinations[i], result: refineResult(prep, combinations[i].result, gridAll) };
+    }
   }
   const sources = combinations.length > 0 ? combinations : cases;
   const envelope = buildEnvelope(sources);

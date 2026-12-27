@@ -54,10 +54,10 @@ def test_trace_small_model_matches_analysis() -> None:
 def test_trace_for_combination_matches_superposition() -> None:
     model = load_model(ROOT / "examples" / "frame-combinations.json")
     full = analyze_full(model)
-    combo = next(cr.result for cr in full.combinations if cr.name == "1.25D+1.6L+1.6W")
-    trace = calculation_trace(model, "1.25D+1.6L+1.6W")
+    combo = next(cr.result for cr in full.combinations if cr.name == "1.2D+1.0L+1.6W")
+    trace = calculation_trace(model, "1.2D+1.0L+1.6W")
     assert trace.kind == "combination"
-    assert trace.factors == (("D", 1.25), ("L", 1.6), ("W", 1.6))
+    assert trace.factors == (("D", 1.2), ("L", 1.0), ("W", 1.6))
     assert trace.equilibrium.ok
     assert trace.d_full is not None
     for idx, nr in enumerate(combo.nodes):

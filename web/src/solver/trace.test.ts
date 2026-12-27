@@ -56,14 +56,14 @@ describe('calculation trace', () => {
   it('solves a combination directly and matches superposition', () => {
     const model = loadExample('frame-combinations.json');
     const full = analyzeFull(model);
-    const combo = full.combinations.find((cr) => cr.name === '1.25D+1.6L+1.6W')?.result;
+    const combo = full.combinations.find((cr) => cr.name === '1.2D+1.0L+1.6W')?.result;
     expect(combo).toBeDefined();
     if (!combo) return;
-    const trace = calculationTrace(model, '1.25D+1.6L+1.6W');
+    const trace = calculationTrace(model, '1.2D+1.0L+1.6W');
     expect(trace.kind).toBe('combination');
     expect(trace.factors).toEqual([
-      ['D', 1.25],
-      ['L', 1.6],
+      ['D', 1.2],
+      ['L', 1.0],
       ['W', 1.6],
     ]);
     expect(trace.equilibrium.ok).toBe(true);

@@ -1715,6 +1715,16 @@ option {
   color: var(--muted);
 }
 
+.kpi-tag {
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--kpi-tone, var(--accent)) 14%, transparent);
+  color: var(--kpi-tone, var(--accent));
+}
+
 .kpi-sub {
   font-size: 10.5px;
   color: var(--muted);

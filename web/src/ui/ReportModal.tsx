@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { fmt, fmtInt } from '../lib/format';
+import { formatFactor } from '../solver/analyze';
 import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
 import { IconClose, IconPrint, Logo } from './Icons';
 
@@ -28,6 +29,10 @@ function loc(e: Extreme): string {
   return '—';
 }
 
+function criticalExtreme(range: Range): Extreme {
+  return Math.abs(range.min.value) > Math.abs(range.max.value) ? range.min : range.max;
+}
+
 function rangeRow(label: string, unit: string, range: Range, digits = 2) {
   return (
     <tr key={label}>
@@ -52,9 +57,10 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const isEnvelope = viewSource === 'envelope' && envelope !== null;
+  const env = full?.envelope ?? envelope;
+  const isEnvelope = viewSource === 'envelope' && env !== null;
   const activeResult = isEnvelope ? null : result ?? full?.primary ?? null;
-  const summary = isEnvelope ? envelope.summary : activeResult?.summary ?? null;
+  const summary = isEnvelope && env ? env.summary : activeResult?.summary ?? null;
   const reactions = activeResult
     ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
     : [];
@@ -108,19 +114,19 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       <small>{loc(summary.displacement)}</small>
                     </div>
                     <div>
-                      <span>بیشینهٔ لنگر خمشی</span>
-                      <strong dir="ltr">{fmt(summary.moment.max.value, 2)} kN·m</strong>
-                      <small>{loc(summary.moment.max)}</small>
+                      <span>لنگر خمشی بحرانی</span>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.moment).value, 2)} kN·m</strong>
+                      <small>{loc(criticalExtreme(summary.moment))}</small>
                     </div>
                     <div>
-                      <span>بیشینهٔ برش</span>
-                      <strong dir="ltr">{fmt(summary.shear.max.value, 2)} kN</strong>
-                      <small>{loc(summary.shear.max)}</small>
+                      <span>برش بحرانی</span>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.shear).value, 2)} kN</strong>
+                      <small>{loc(criticalExtreme(summary.shear))}</small>
                     </div>
                     <div>
-                      <span>بیشینهٔ محوری</span>
-                      <strong dir="ltr">{fmt(summary.axial.max.value, 2)} kN</strong>
-                      <small>{loc(summary.axial.max)}</small>
+                      <span>محوری بحرانی ({criticalExtreme(summary.axial).value < 0 ? 'فشاری' : criticalExtreme(summary.axial).value > 0 ? 'کششی' : 'صفر'})</span>
+                      <strong dir="ltr">{fmt(criticalExtreme(summary.axial).value, 2)} kN</strong>
+                      <small>{loc(criticalExtreme(summary.axial))}</small>
                     </div>
                   </div>
                   <table className="sheet-table">
@@ -161,7 +167,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                 </p>
               ) : (
                 <p className="sheet-muted">
-                  پوش روی {fmtInt(envelope?.sources.length ?? 0)} منبع: {envelope?.sources.join('، ')}
+                  پوش روی {fmtInt(env?.sources.length ?? 0)} منبع: {env?.sources.join('، ')}
                 </p>
               )}
               <p className="sheet-meta">
@@ -181,9 +187,9 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       <th>نوع</th>
                       <th>ضرایب</th>
                       <th>δ max [mm]</th>
-                      <th>M max [kN·m]</th>
-                      <th>V max [kN]</th>
-                      <th>N max [kN]</th>
+                      <th>M بحرانی [kN·m]</th>
+                      <th>V بحرانی [kN]</th>
+                      <th>N بحرانی [kN]</th>
                       <th>تعادل</th>
                     </tr>
                   </thead>
@@ -192,11 +198,11 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       <tr key={cr.name}>
                         <td dir="ltr">{cr.name}</td>
                         <td>{cr.kind === 'combination' ? 'ترکیب' : 'حالت'}</td>
-                        <td dir="ltr">{cr.factors.map(([n, f]) => `${f}${n}`).join(' + ')}</td>
+                        <td dir="ltr">{cr.factors.map(([n, f]) => `${formatFactor(f)}${n}`).join(' + ')}</td>
                         <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, 2)}</td>
-                        <td dir="ltr">{fmt(cr.result.maxMoment, 2)}</td>
-                        <td dir="ltr">{fmt(cr.result.maxShear, 2)}</td>
-                        <td dir="ltr">{fmt(cr.result.maxAxial, 2)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.moment).value, 2)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.shear).value, 2)}</td>
+                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.axial).value, 2)}</td>
                         <td>{cr.result.equilibrium.ok ? 'برقرار' : 'هشدار'}</td>
                       </tr>
                     ))}
@@ -295,7 +301,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
               </>
             ) : null}
 
-            {envelope ? (
+            {env ? (
               <section className="sheet-section">
                 <h2>پوش اعضا (حداکثر و حداقل)</h2>
                 <table className="sheet-table">
@@ -315,7 +321,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     </tr>
                   </thead>
                   <tbody>
-                    {envelope.members.map((em) => (
+                    {env.members.map((em) => (
                       <tr key={em.element}>
                         <td>{fmtInt(em.element)}</td>
                         <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
@@ -337,7 +343,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
 
             <p className="sheet-muted">
               واحدها: نیرو kN، طول m، لنگر kN·m، تنش MPa، جابه‌جایی mm. قرارداد علامت: کشش محوری مثبت، لنگر خمشی
-              افتادگی مثبت، برش بر اساس محور محلی عضو. روش حل: سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
+              افتادگی مثبت، برش مثبت با dM/dx = V. روش حل: سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
               ترکیب‌ها با جمع خطی نتایج حالت‌ها ساخته می‌شوند.
             </p>
           </>

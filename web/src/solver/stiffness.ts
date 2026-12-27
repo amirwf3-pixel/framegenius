@@ -318,9 +318,53 @@ export function internalForcesFromLoads(fLocal: number[], loads: LocalLoads, x: 
     }
   }
   const axial = -(nI + px);
-  const shear = -(vI + qy);
+  const shear = vI + qy;
   const moment = -mI + vI * x + r;
   return [axial, shear, moment];
+}
+
+/**
+ * Axial and transverse displacement at x caused by member loads on a member
+ * fixed at both ends (zero end displacements and rotations).  Integration is
+ * exact for piecewise-polynomial loads via three-point Gauss–Legendre quadrature
+ * on each interval between load breakpoints.
+ */
+export function particularDisplacements(
+  loads: LocalLoads,
+  L: number,
+  E: number,
+  A: number,
+  I: number,
+  x: number,
+  fFixed?: number[],
+): [number, number] {
+  if (x <= 0 || (loads.distributed.length === 0 && loads.points.length === 0)) return [0, 0];
+  const f = fFixed ?? fixedEndForcesFromLoads(loads, L);
+  const pts = new Set<number>([0, x]);
+  for (const tr of loads.distributed) {
+    if (tr.a > 0 && tr.a < x) pts.add(tr.a);
+    if (tr.b > 0 && tr.b < x) pts.add(tr.b);
+  }
+  for (const pf of loads.points) {
+    if (pf.a > 0 && pf.a < x) pts.add(pf.a);
+  }
+  const xs = [...pts].sort((a, b) => a - b);
+  let u = 0;
+  let v = 0;
+  for (let idx = 0; idx < xs.length - 1; idx += 1) {
+    const t0 = xs[idx];
+    const t1 = xs[idx + 1];
+    const half = 0.5 * (t1 - t0);
+    const mid = 0.5 * (t0 + t1);
+    for (let g = 0; g < 3; g += 1) {
+      const t = mid + half * GAUSS3_XI[g];
+      const [axial, , moment] = internalForcesFromLoads(f, loads, t);
+      const jac = half * GAUSS3_W[g];
+      u += (jac * axial) / (E * A);
+      v += (jac * (x - t) * moment) / (E * I);
+    }
+  }
+  return [u, v];
 }
 
 /** Internal forces for a uniform full-span local load (legacy helper). */

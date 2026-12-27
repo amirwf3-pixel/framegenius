@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { clamp, fmt, fmtInt } from '../lib/format';
-import { loadCaseOf } from '../solver/analyze';
+import { formatFactor, loadCaseOf } from '../solver/analyze';
 import { deformedCurve } from '../solver/deformed';
 import type { AnalysisResult, Envelope, FDistributedLoad, FModel, FSupport } from '../solver/types';
 import {
@@ -541,19 +541,17 @@ export function CanvasView({
       }
     }
     const origin = toS(0, 0);
-    const axisX = toS(1, 0);
-    const axisY = toS(0, 1);
     return (
       <g>
         {minorLines}
         {majorLines}
-        {axisX.x >= 0 && axisX.x <= size.w ? (
-          <line x1={axisX.x} y1={0} x2={axisX.x} y2={size.h} className="grid-axis" />
+        {origin.x >= 0 && origin.x <= size.w ? (
+          <line x1={origin.x} y1={0} x2={origin.x} y2={size.h} className="grid-axis" />
         ) : null}
-        {axisY.y >= 0 && axisY.y <= size.h ? (
-          <line x1={0} y1={axisY.y} x2={size.w} y2={axisY.y} className="grid-axis" />
+        {origin.y >= 0 && origin.y <= size.h ? (
+          <line x1={0} y1={origin.y} x2={size.w} y2={origin.y} className="grid-axis" />
         ) : null}
-        <text x={origin.x + 5} y={axisY.y - 5} className="canvas-muted">
+        <text x={origin.x - 10} y={origin.y + 16} textAnchor="end" className="canvas-muted">
           ۰
         </text>
       </g>
@@ -561,8 +559,9 @@ export function CanvasView({
   })();
 
   // diagrams
+  const showEnvelope = envelope !== null && viewSource === 'envelope';
   const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
-  if (envelope) {
+  if (showEnvelope && envelope) {
     for (const kind of ['moment', 'shear', 'axial'] as const) {
       if (!diagram[kind]) continue;
       let maxAbs = 0;
@@ -586,7 +585,7 @@ export function CanvasView({
   const diagramGap = 26;
 
   const diagramNodes = (() => {
-    if (envelope) {
+    if (showEnvelope && envelope) {
       return activeDiagrams.map((d, di) => {
         const base = di * (ampMax + diagramGap);
         const paths: React.ReactNode[] = [];
@@ -604,6 +603,8 @@ export function CanvasView({
           const minPts: P[] = [];
           let peak = 0;
           let peakX = 0;
+          let spanPeak = 0;
+          let spanX = 0;
           for (const s of em.stations) {
             const t = s.x / em.length;
             const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
@@ -620,6 +621,10 @@ export function CanvasView({
               peak = vmin;
               peakX = s.x;
             }
+            if (d.kind === 'moment' && s.momentMax > spanPeak) {
+              spanPeak = s.momentMax;
+              spanX = s.x;
+            }
           }
           if (Math.abs(peak) < 1e-12) continue;
           const color = DIAGRAM_COLORS[d.kind];
@@ -633,6 +638,10 @@ export function CanvasView({
           const t = peakX / em.length;
           const lx = pa.x + (pb.x - pa.x) * t + perp.x * (base + (peak / d.max) * ampMax + 9);
           const ly = pa.y + (pb.y - pa.y) * t + perp.y * (base + (peak / d.max) * ampMax + 9);
+          const showSpan = d.kind === 'moment' && spanPeak > 1e-9 && Math.abs(spanPeak - peak) > 1e-9;
+          const ts = spanX / em.length;
+          const lxs = pa.x + (pb.x - pa.x) * ts + perp.x * (base + (spanPeak / d.max) * ampMax + 9);
+          const lys = pa.y + (pb.y - pa.y) * ts + perp.y * (base + (spanPeak / d.max) * ampMax + 9);
           paths.push(
             <g key={`env-${d.kind}-${em.element}`}>
               <path d={poly} fill={color} fillOpacity={0.12} stroke="none" />
@@ -641,6 +650,11 @@ export function CanvasView({
               <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
                 {fmt(peak, 1)}
               </text>
+              {showSpan ? (
+                <text x={lxs} y={lys} textAnchor="middle" className="diagram-label" fill={color}>
+                  {fmt(spanPeak, 1)}
+                </text>
+              ) : null}
             </g>,
           );
         }
@@ -665,10 +679,16 @@ export function CanvasView({
           d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
         let peak = 0;
         let peakStation = member.stations[0];
+        let spanPeak = 0;
+        let spanStation = member.stations[0];
         for (const s of member.stations) {
           if (Math.abs(valueOf(s)) > Math.abs(peak)) {
             peak = valueOf(s);
             peakStation = s;
+          }
+          if (d.kind === 'moment' && s.moment > spanPeak) {
+            spanPeak = s.moment;
+            spanStation = s;
           }
         }
         if (Math.abs(peak) < 1e-12) continue;
@@ -694,6 +714,11 @@ export function CanvasView({
         const ord = base + (peak / d.max) * ampMax;
         const lx = pa.x + (pb.x - pa.x) * t + perp.x * (ord + 9);
         const ly = pa.y + (pb.y - pa.y) * t + perp.y * (ord + 9);
+        const showSpan = d.kind === 'moment' && spanPeak > 1e-9 && Math.abs(spanPeak - peak) > 1e-9;
+        const ts = spanStation.x / member.length;
+        const ords = base + (spanPeak / d.max) * ampMax;
+        const sx = pa.x + (pb.x - pa.x) * ts + perp.x * (ords + 9);
+        const sy = pa.y + (pb.y - pa.y) * ts + perp.y * (ords + 9);
         paths.push(
           <g key={`${d.kind}-${member.element}`}>
             {base > 0 ? (
@@ -704,6 +729,11 @@ export function CanvasView({
             <text x={lx} y={ly} textAnchor="middle" className="diagram-label" fill={color}>
               {fmt(peak, 1)}
             </text>
+            {showSpan ? (
+              <text x={sx} y={sy} textAnchor="middle" className="diagram-label" fill={color}>
+                {fmt(spanPeak, 1)}
+              </text>
+            ) : null}
           </g>,
         );
       }
@@ -1034,7 +1064,7 @@ export function CanvasView({
         </label>
         {activeSource && activeSource.kind === 'combination' ? (
           <span className="view-factors" dir="ltr">
-            {activeSource.factors.map(([name, f]) => `${f}${name}`).join(' + ')}
+            {activeSource.factors.map(([name, f]) => `${formatFactor(f)}${name}`).join(' + ')}
           </span>
         ) : null}
       </div>

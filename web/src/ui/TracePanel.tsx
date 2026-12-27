@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { fmt, fmtInt, fmtSci } from '../lib/format';
-import { AnalysisError, calculationTrace } from '../solver/analyze';
+import { AnalysisError, calculationTrace, formatFactor } from '../solver/analyze';
 import type { FModel, Trace } from '../solver/types';
 import { IconAlert, IconCheck } from './Icons';
 
@@ -146,7 +146,7 @@ export function TracePanel({ model, source }: TracePanelProps) {
         </div>
         {trace.kind === 'combination' ? (
           <div className="trace-factors" dir="ltr">
-            {trace.factors.map(([name, f]) => `${f}${name}`).join(' + ')}
+            {trace.factors.map(([name, f]) => `${formatFactor(f)}${name}`).join(' + ')}
           </div>
         ) : null}
       </div>
