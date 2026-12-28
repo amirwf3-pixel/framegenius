@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtSci, matrixScale } from './format';
+import { equilibriumDisplay, fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtSci, matrixScale } from './format';
 
 describe('Persian number formatting', () => {
   it('uses Persian digits, fixed decimals and no thousands separator', () => {
@@ -17,17 +17,42 @@ describe('Persian number formatting', () => {
     expect(fmtSci(0.005, 2)).toBe('۰٫۰۱');
   });
 
-  it('formats matrix values with one common power-of-ten factor', () => {
+  it('formats matrix values with one common power-of-ten factor and three significant digits', () => {
     const scale = matrixScale([
       [313350, -26064.75],
       [0, 1e-11],
     ]);
-    expect(scale.exponent).toBe(5);
-    expect(scale.label).toBe('×۱۰⁵');
-    expect(fmtScaled(313350, scale.factor, 2)).toBe('۳٫۱۳');
-    expect(fmtScaled(-26064.75, scale.factor, 2)).toBe('−۰٫۲۶');
+    expect(scale.exponent).toBe(4);
+    expect(scale.label).toBe('×۱۰⁴');
+    expect(fmtScaled(313350, scale.factor, 2)).toBe('۳۱٫۳۴');
+    expect(fmtScaled(-26064.75, scale.factor, 2)).toBe('−۲٫۶۱');
     expect(fmtScaled(0, scale.factor, 2)).toBe('۰');
-    expect(fmtScaled(1e-11, scale.factor, 2)).toBe('۱٫۰۰×۱۰⁻¹⁶');
+    expect(fmtScaled(1e-11, scale.factor, 2)).toBe('۱٫۰۰×۱۰⁻¹⁵');
+    expect(fmtScaled(0.5, 1, 2)).toBe('۰٫۵۰۰');
+    expect(fmtScaled(0.0004, 1, 2)).toBe('۴٫۰۰×۱۰⁻⁴');
+  });
+
+  it('chooses the matrix factor from the smallest significant nonzero entry', () => {
+    const scale = matrixScale([
+      [0.03, 2.69],
+      [-0.06, 1.82],
+    ]);
+    expect(scale.exponent).toBe(-2);
+    expect(scale.label).toBe('×۱۰⁻²');
+    expect(fmtScaled(0.03, scale.factor, 2)).toBe('۳٫۰۰');
+    expect(fmtScaled(2.69, scale.factor, 2)).toBe('۲۶۹٫۰۰');
+    expect(matrixScale([[0, 0]]).label).toBe('۱');
+  });
+
+  it('shows equilibrium sums as zero inside the solver tolerance and values above it', () => {
+    const ok = equilibriumDisplay({ sumFx: 1e-12, sumFy: -2e-12, sumMz: 3e-12, residual: 3e-12, ok: true, scale: 100 });
+    expect(ok).toEqual({ ok: true, sumFx: '۰', sumFy: '۰', sumMz: '۰', residual: '۰' });
+    const bad = equilibriumDisplay({ sumFx: 0.5, sumFy: -0.25, sumMz: 1.5, residual: 0.5, ok: false, scale: 100 });
+    expect(bad.ok).toBe(false);
+    expect(bad.sumFx).toBe('۰٫۵۰۰۰۰۰');
+    expect(bad.sumFy).toBe('−۰٫۲۵۰۰۰۰');
+    expect(bad.sumMz).toBe('۱٫۵۰۰۰۰۰');
+    expect(bad.residual).toBe('۰٫۵۰۰۰۰۰');
   });
 
   it('labels powers of ten with Persian superscripts', () => {

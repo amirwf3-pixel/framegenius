@@ -21,6 +21,7 @@ import {
 } from '../model/modelUtils';
 import { effectiveLoadCases } from '../solver/analyze';
 import type { FDistributedLoad, FModel, FPointLoad } from '../solver/types';
+import { CombinationName } from './CombinationName';
 import { NumField, Segmented, SelectField } from './fields';
 import { IconPlus, IconTrash } from './Icons';
 
@@ -263,9 +264,7 @@ export function LoadsPanel({
             {(model.combinations ?? []).map((combo, idx) => (
               <div key={`${combo.name}-${idx}`} className="combo-card">
                 <div className="combo-head">
-                  <span className="combo-name" dir="ltr">
-                    {combo.name}
-                  </span>
+                  <CombinationName name={combo.name} className="combo-name" />
                   <button
                     type="button"
                     className="icon-btn danger"

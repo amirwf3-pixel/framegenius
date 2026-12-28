@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import { fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
+import { Fragment, useState } from 'react';
+import { equilibriumDisplay, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
 import type { Selection } from '../model/modelUtils';
 import type { AnalysisResult, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
 import type { ViewSource } from './CanvasView';
 import { IconAlert, IconCheck, IconEnvelope } from './Icons';
+import { CombinationName, SourceList } from './CombinationName';
 import { TracePanel } from './TracePanel';
 
 interface ResultsPanelProps {
@@ -152,6 +153,7 @@ export function ResultsPanel({
   const reactions = activeResult
     ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
     : [];
+  const equilibrium = activeResult ? equilibriumDisplay(activeResult.equilibrium) : null;
 
   return (
     <>
@@ -179,19 +181,24 @@ export function ResultsPanel({
               </span>
               <div>
                 <div className="status-title">نمای پوش (حداکثر و حداقل)</div>
-                <div className="status-sub">روی {fmtInt(env.sources.length)} منبع: {env.sources.join('، ')}</div>
+                <div className="status-sub">
+                  روی {fmtInt(env.sources.length)} منبع: <SourceList names={env.sources} />
+                </div>
               </div>
             </div>
-          ) : activeResult ? (
-            <div className={`status-banner ${activeResult.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
-              <span className="status-icon">{activeResult.equilibrium.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
+          ) : activeResult && equilibrium ? (
+            <div
+              className={`status-banner ${equilibrium.ok ? 'is-ok' : 'is-warn'}`}
+              data-equilibrium-ok={equilibrium.ok ? 'true' : 'false'}
+            >
+              <span className="status-icon">{equilibrium.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
               <div>
                 <div className="status-title">
-                  {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}
+                  {equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'}
                 </div>
                 <div className="status-sub" dir="ltr">
-                  ΣFx = {fmt(activeResult.equilibrium.sumFx, NUM_DECIMALS.equilibrium)} · ΣFy = {fmt(activeResult.equilibrium.sumFy, NUM_DECIMALS.equilibrium)} · ΣM ={' '}
-                  {fmt(activeResult.equilibrium.sumMz, NUM_DECIMALS.equilibrium)}
+                  ΣFx = {equilibrium.sumFx} · ΣFy = {equilibrium.sumFy} · ΣM = {equilibrium.sumMz}
+                  {equilibrium.ok ? null : ` · پسماند = ${equilibrium.residual}`}
                 </div>
               </div>
             </div>
@@ -208,30 +215,34 @@ export function ResultsPanel({
               env.reactions.length === 0 ? (
                 <p className="note">تکیه‌گاهی تعریف نشده است.</p>
               ) : (
-                <div className="table-wrap">
-                  <table className="data-table">
+                <div className="table-wrap envelope-reactions-wrap">
+                  <table className="data-table compact envelope-reactions-table">
                     <thead>
                       <tr>
                         <th>گره</th>
-                        <th>Rx بیشینه</th>
-                        <th>Rx کمینه</th>
-                        <th>Ry بیشینه</th>
-                        <th>Ry کمینه</th>
-                        <th>Mz بیشینه</th>
-                        <th>Mz کمینه</th>
+                        <th>حالت</th>
+                        <th>Rx [kN]</th>
+                        <th>Ry [kN]</th>
+                        <th>Mz [kN·m]</th>
                       </tr>
                     </thead>
                     <tbody>
                       {env.reactions.map((r) => (
-                        <tr key={r.node} onClick={() => onSelect({ kind: 'node', id: r.node })}>
-                          <td>{fmtInt(r.node)}</td>
-                          <td dir="ltr">{fmt(r.rxMax.value, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(r.rxMin.value, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(r.ryMax.value, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(r.ryMin.value, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(r.rmMax.value, NUM_DECIMALS.moment)}</td>
-                          <td dir="ltr">{fmt(r.rmMin.value, NUM_DECIMALS.moment)}</td>
-                        </tr>
+                        <Fragment key={r.node}>
+                          <tr data-row="max" onClick={() => onSelect({ kind: 'node', id: r.node })}>
+                            <td rowSpan={2} className="envelope-node-cell">{fmtInt(r.node)}</td>
+                            <td><span className="kind-badge is-case">بیشینه</span></td>
+                            <td dir="ltr">{fmt(r.rxMax.value, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.ryMax.value, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.rmMax.value, NUM_DECIMALS.moment)}</td>
+                          </tr>
+                          <tr data-row="min" onClick={() => onSelect({ kind: 'node', id: r.node })}>
+                            <td><span className="kind-badge is-combination">کمینه</span></td>
+                            <td dir="ltr">{fmt(r.rxMin.value, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.ryMin.value, NUM_DECIMALS.force)}</td>
+                            <td dir="ltr">{fmt(r.rmMin.value, NUM_DECIMALS.moment)}</td>
+                          </tr>
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -309,7 +320,7 @@ export function ResultsPanel({
                         className={viewSource === src.name ? 'is-selected' : ''}
                         onClick={() => onViewSourceChange(src.name)}
                       >
-                        <td dir="ltr">{src.name}</td>
+                        <td className="source-name-cell"><CombinationName name={src.name} /></td>
                         <td>
                           <span className={`kind-badge is-${src.kind}`}>{src.kind === 'combination' ? 'ترکیب' : 'حالت'}</span>
                         </td>
@@ -542,7 +553,7 @@ export function ResultsPanel({
             <div>
               <div className="status-title">پوش نتایج</div>
               <div className="status-sub">
-                منابع: {env.sources.join('، ')} — {full.combinations.length > 0 ? 'ترکیب‌های بار' : 'حالت‌های بار'}
+                منابع: <SourceList names={env.sources} /> — {full.combinations.length > 0 ? 'ترکیب‌های بار' : 'حالت‌های بار'}
               </div>
             </div>
           </div>

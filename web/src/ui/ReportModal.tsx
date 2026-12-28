@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
-import { fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
+import { equilibriumDisplay, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
 import { formatFactor } from '../solver/analyze';
 import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
+import { CombinationName, SourceList } from './CombinationName';
 import { IconClose, IconPrint, Logo } from './Icons';
 
 interface ReportModalProps {
@@ -65,6 +66,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
     ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
     : [];
   const sources = full?.results ?? [];
+  const equilibrium = activeResult ? equilibriumDisplay(activeResult.equilibrium) : null;
 
   return (
     <div className="report-overlay" role="dialog" aria-modal="true" aria-label="گزارش تحلیل">
@@ -156,18 +158,18 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   </table></div>
                 </>
               ) : null}
-              {activeResult ? (
-                <p className={`sheet-eq ${activeResult.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
-                  {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'} —
+              {activeResult && equilibrium ? (
+                <p className={`sheet-eq ${equilibrium.ok ? 'is-ok' : 'is-warn'}`} data-equilibrium-ok={equilibrium.ok ? 'true' : 'false'}>
+                  {equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'} —
                   <span dir="ltr">
                     {' '}
-                    ΣFx = {fmt(activeResult.equilibrium.sumFx, NUM_DECIMALS.equilibrium)} kN · ΣFy = {fmt(activeResult.equilibrium.sumFy, NUM_DECIMALS.equilibrium)} kN · ΣM ={' '}
-                    {fmt(activeResult.equilibrium.sumMz, NUM_DECIMALS.equilibrium)} kN·m
+                    ΣFx = {equilibrium.sumFx} kN · ΣFy = {equilibrium.sumFy} kN · ΣM = {equilibrium.sumMz} kN·m
+                    {equilibrium.ok ? '' : ` · پسماند = ${equilibrium.residual}`}
                   </span>
                 </p>
               ) : (
                 <p className="sheet-muted">
-                  پوش روی {fmtInt(env?.sources.length ?? 0)} منبع: {env?.sources.join('، ')}
+                  پوش روی {fmtInt(env?.sources.length ?? 0)} منبع: <SourceList names={env?.sources ?? []} />
                 </p>
               )}
               <p className="sheet-meta">
@@ -196,7 +198,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   <tbody>
                     {sources.map((cr) => (
                       <tr key={cr.name}>
-                        <td dir="ltr">{cr.name}</td>
+                        <td className="sheet-source-cell"><CombinationName name={cr.name} /></td>
                         <td>{cr.kind === 'combination' ? 'ترکیب' : 'حالت'}</td>
                         <td dir="ltr">{cr.factors.map(([n, f]) => `${formatFactor(f)}${n}`).join(' + ')}</td>
                         <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, NUM_DECIMALS.dispMm)}</td>

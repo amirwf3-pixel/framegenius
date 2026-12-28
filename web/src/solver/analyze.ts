@@ -7,6 +7,7 @@ import {
   condenseReleases,
   direction,
   fixedEndForcesFromLoads,
+  internalForcesFromLoads,
   localFrameStiffness,
   localTrussStiffness,
   matvec,
@@ -1209,6 +1210,57 @@ function buildEnvelope(sources: CaseResult[]): Envelope {
     rm: pickPair('rm'),
   };
   return { sources: names, members, nodes, reactions, summary };
+}
+
+/**
+ * Resample the envelope for drawing only, using enough stations to keep the
+ * max/min curves smooth. The authoritative envelope values and summary are
+ * left untouched; original stations are included so peaks are preserved.
+ */
+export function envelopeDisplayMembers(full: FullAnalysis, samples = 121): EnvelopeMember[] {
+  const sources = full.combinations.length > 0 ? full.combinations : full.cases;
+  if (sources.length === 0) return full.envelope.members;
+  const count = Math.max(2, Math.round(samples));
+  return full.envelope.members.map((em, memberIndex) => {
+    const base = sources[0].result.members[memberIndex];
+    if (!base) return em;
+    const xs = new Set<number>();
+    for (let i = 0; i < count; i += 1) xs.add((base.length * i) / (count - 1));
+    for (const station of em.stations) xs.add(station.x);
+    const sorted = [...xs].sort((a, b) => a - b);
+    const stations: EnvelopeStation[] = sorted.map((x) => {
+      let axialMin = Infinity;
+      let axialMax = -Infinity;
+      let shearMin = Infinity;
+      let shearMax = -Infinity;
+      let momentMin = Infinity;
+      let momentMax = -Infinity;
+      for (const cr of sources) {
+        const member = cr.result.members[memberIndex];
+        if (!member) continue;
+        const f = member.nodeForces;
+        const c = Math.cos(member.angle);
+        const s = Math.sin(member.angle);
+        const fLocal = [
+          c * f[0] + s * f[1],
+          -s * f[0] + c * f[1],
+          f[2],
+          c * f[3] + s * f[4],
+          -s * f[3] + c * f[4],
+          f[5],
+        ];
+        const [axial, shear, moment] = internalForcesFromLoads(fLocal, member.loads, x);
+        axialMin = Math.min(axialMin, axial);
+        axialMax = Math.max(axialMax, axial);
+        shearMin = Math.min(shearMin, shear);
+        shearMax = Math.max(shearMax, shear);
+        momentMin = Math.min(momentMin, moment);
+        momentMax = Math.max(momentMax, moment);
+      }
+      return { x, axialMin, axialMax, shearMin, shearMax, momentMin, momentMax };
+    });
+    return { ...em, stations };
+  });
 }
 
 /** Solve one load case (the first/default case when loadCase is omitted). */

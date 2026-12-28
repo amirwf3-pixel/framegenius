@@ -763,6 +763,21 @@ option {
   color: var(--diagram-tone);
 }
 
+.diagram-btn:disabled,
+.diagram-btn.is-disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+.diagram-btn:disabled:hover,
+.diagram-btn.is-disabled:hover {
+  background: transparent;
+  color: var(--muted);
+}
+
 .diagram-dot {
   width: 7px;
   height: 7px;
@@ -1804,6 +1819,23 @@ option {
   letter-spacing: 0.01em;
 }
 
+.combo-name-text {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+  line-height: 1.35;
+  vertical-align: middle;
+}
+
+.combo-term {
+  white-space: nowrap;
+}
+
+.combo-head .combo-name-text {
+  justify-content: flex-start;
+}
+
 .combo-factors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(70px, 1fr));
@@ -2094,8 +2126,23 @@ option {
 .source-table td:first-child {
   width: 17%;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
+  word-break: keep-all;
   font-weight: 700;
+}
+
+.source-table .combo-name-text {
+  justify-content: center;
+}
+
+.envelope-reactions-table .envelope-node-cell {
+  vertical-align: middle;
+  font-weight: 700;
+}
+
+.envelope-reactions-table .kind-badge {
+  padding: 1px 5px;
+  font-size: 9.5px;
 }
 
 .source-table th:nth-child(2),
@@ -2183,6 +2230,10 @@ option {
 .trace-source {
   font-size: 14px;
   font-weight: 800;
+}
+
+.trace-source.combo-name-text {
+  justify-content: flex-start;
 }
 
 .trace-factors {
@@ -2709,6 +2760,14 @@ kbd {
 
 .sheet-table td[dir="ltr"] {
   white-space: nowrap;
+}
+
+.sheet-source-cell {
+  white-space: normal;
+}
+
+.sheet-source-cell .combo-name-text {
+  justify-content: center;
 }
 
 .sheet-table th {

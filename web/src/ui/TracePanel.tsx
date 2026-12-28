@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { fmt, fmtInt, fmtScaled, fmtSci, matrixScale, NUM_DECIMALS, type MatrixScale } from '../lib/format';
+import { equilibriumDisplay, fmt, fmtInt, fmtScaled, fmtSci, matrixScale, NUM_DECIMALS, type MatrixScale } from '../lib/format';
 import { AnalysisError, calculationTrace, formatFactor } from '../solver/analyze';
 import type { FModel, Trace } from '../solver/types';
+import { CombinationName } from './CombinationName';
 import { IconAlert, IconCheck, IconClose, IconFit } from './Icons';
 
 interface TracePanelProps {
@@ -95,7 +96,7 @@ function VectorGrid({ labels, values, scale }: { labels: string[]; values: numbe
 function MatrixToolbar({ scale, title, onExpand }: { scale: MatrixScale; title: string; onExpand?: () => void }) {
   return (
     <div className="matrix-toolbar">
-      <span className="matrix-scale">
+      <span className="matrix-scale" title="مقادیر جدول بر ضریب مشترک تقسیم شده‌اند؛ قالب ضریب: ×۱۰ با توان فارسی">
         ضریب مشترک: <span dir="ltr">{scale.label}</span>
       </span>
       {onExpand ? (
@@ -175,7 +176,7 @@ function MatrixModal({ table, onClose }: { table: ExpandedTable; onClose: () => 
           <div>
             <div className="matrix-modal-title">{table.title}</div>
             <div className="matrix-modal-sub">
-              ضریب مشترک: <span dir="ltr">{scale.label}</span>
+              ضریب مشترک: <span dir="ltr">{scale.label}</span> · مقادیر جدول تقسیم بر ضریب
             </div>
           </div>
           <button
@@ -240,6 +241,7 @@ export function TracePanel({ model, source }: TracePanelProps) {
   const activeLabels = trace.activeDofs.map((dof) => trace.dofLabels[dof]);
   const restrainedLabels = trace.restrainedDofs.map((dof) => trace.dofLabels[dof]);
   const eq = trace.equilibrium;
+  const eqView = equilibriumDisplay(eq);
   const openMatrix = (title: string, labels: string[], rows: number[][], rowLabels?: string[], note?: string) =>
     setExpanded({ kind: 'matrix', title, labels, rows, rowLabels, note });
   const openVector = (title: string, labels: string[], values: number[], note?: string) =>
@@ -249,9 +251,7 @@ export function TracePanel({ model, source }: TracePanelProps) {
     <>
       <div className="trace-head">
         <div className="trace-title">
-          <span className="trace-source" dir="ltr">
-            {trace.source}
-          </span>
+          <CombinationName name={trace.source} className="trace-source" />
           <span className={`kind-badge is-${trace.kind}`}>{trace.kind === 'combination' ? 'ترکیب بار' : 'حالت بار'}</span>
         </div>
         {trace.kind === 'combination' ? (
@@ -261,13 +261,13 @@ export function TracePanel({ model, source }: TracePanelProps) {
         ) : null}
       </div>
 
-      <div className={`status-banner ${eq.ok ? 'is-ok' : 'is-warn'}`}>
-        <span className="status-icon">{eq.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
+      <div className={`status-banner ${eqView.ok ? 'is-ok' : 'is-warn'}`} data-equilibrium-ok={eqView.ok ? 'true' : 'false'}>
+        <span className="status-icon">{eqView.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
         <div>
-          <div className="status-title">{eq.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}</div>
+          <div className="status-title">{eqView.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'}</div>
           <div className="status-sub" dir="ltr">
-            ΣFx = {fmt(eq.sumFx, NUM_DECIMALS.equilibrium)} · ΣFy = {fmt(eq.sumFy, NUM_DECIMALS.equilibrium)} · ΣM ={' '}
-            {fmt(eq.sumMz, NUM_DECIMALS.equilibrium)}
+            ΣFx = {eqView.sumFx} · ΣFy = {eqView.sumFy} · ΣM = {eqView.sumMz}
+            {eqView.ok ? null : ` · پسماند = ${eqView.residual}`}
           </div>
         </div>
       </div>

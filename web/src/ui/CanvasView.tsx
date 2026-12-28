@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { clamp, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
-import { formatFactor, loadCaseOf, memberDisplacementAt } from '../solver/analyze';
+import { envelopeDisplayMembers, formatFactor, loadCaseOf, memberDisplacementAt } from '../solver/analyze';
 import { deformedCurve } from '../solver/deformed';
 import { internalForcesFromLoads } from '../solver/stiffness';
 import type { AnalysisResult, Envelope, FDistributedLoad, FModel, FSupport, FullAnalysis, MemberResult } from '../solver/types';
@@ -483,11 +483,58 @@ export function CanvasView({
   const fit = useCallback(() => {
     const box = bbox(model);
     if (!box || size.w < 50 || size.h < 50) return;
-    const padX = diagram.loads ? 108 : 96;
-    const padY = diagram.loads ? 116 : 104;
-    const zoom = clamp(Math.min((size.w - 2 * padX) / box.width, (size.h - 2 * padY) / box.height), 10, 160);
-    setView({ cx: box.cx, cy: box.cy, zoom });
-  }, [diagram.loads, model, size.w, size.h]);
+    const margin = 14;
+    let left = 18;
+    let right = 18;
+    let top = 18;
+    let bottom = 18;
+    const container = containerRef.current;
+    if (container) {
+      const rect = container.getBoundingClientRect();
+      const huds = container.querySelectorAll<HTMLElement>('.hud, .canvas-error');
+      for (const hud of huds) {
+        if (hud.offsetParent === null) continue;
+        const r = hud.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const x = r.left - rect.left;
+        const y = r.top - rect.top;
+        const cls = hud.classList;
+        if (compact) {
+          if (cls.contains('hud-tools') || cls.contains('hud-view') || cls.contains('hud-hint') || cls.contains('canvas-error')) {
+            top = Math.max(top, y + r.height + margin);
+          } else {
+            bottom = Math.max(bottom, rect.height - y + margin);
+          }
+        } else {
+          const cx = x + r.width / 2;
+          if (cx < rect.width * 0.4) {
+            left = Math.max(left, x + r.width + margin);
+          } else if (cx > rect.width * 0.6) {
+            right = Math.max(right, rect.width - x + margin);
+          } else if (y + r.height / 2 < rect.height / 2) {
+            top = Math.max(top, y + r.height + margin);
+          } else {
+            bottom = Math.max(bottom, rect.height - y + margin);
+          }
+        }
+      }
+    }
+    const loadPad = diagram.loads ? (compact ? 18 : 34) : 0;
+    left += loadPad;
+    right += loadPad;
+    top += loadPad;
+    bottom += loadPad;
+    const availW = Math.max(60, size.w - left - right);
+    const availH = Math.max(60, size.h - top - bottom);
+    const zoom = clamp(Math.min(availW / box.width, availH / box.height), 10, 160);
+    const safeCx = left + availW / 2;
+    const safeCy = top + availH / 2;
+    setView({
+      cx: box.cx + (size.w / 2 - safeCx) / zoom,
+      cy: box.cy + (safeCy - size.h / 2) / zoom,
+      zoom,
+    });
+  }, [compact, diagram.loads, model, size.w, size.h]);
 
   useEffect(() => {
     fit();
@@ -1156,11 +1203,14 @@ export function CanvasView({
     const diagramGap = 26;
 
     if (showEnvelope && envelope) {
+      const displayEnvelope = full ? envelopeDisplayMembers(full, 121) : null;
       return activeDiagrams.map((d, di) => {
         const base = di * (ampMax + diagramGap);
         const paths: React.ReactNode[] = [];
         const candidates: LabelCandidate[] = [];
-        for (const em of envelope.members) {
+        for (let memberIndex = 0; memberIndex < envelope.members.length; memberIndex += 1) {
+          const em = envelope.members[memberIndex];
+          const displayEm = displayEnvelope?.[memberIndex] ?? em;
           const el = elementsById.get(em.element);
           if (!el) continue;
           const a = nodesById.get(el.i);
@@ -1203,18 +1253,29 @@ export function CanvasView({
           }
           if (Math.abs(peakVal) < 1e-12) continue;
           const color = DIAGRAM_COLORS[d.kind];
+          const smoothMaxPts: P[] = [];
+          const smoothMinPts: P[] = [];
+          for (const s of displayEm.stations) {
+            const t = s.x / em.length;
+            const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
+            const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
+            const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
+            const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
+            smoothMaxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
+            smoothMinPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
+          }
           const poly = [
-            ...maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`),
-            ...[...minPts].reverse().map((p) => `L ${p.x} ${p.y}`),
+            ...smoothMaxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`),
+            ...[...smoothMinPts].reverse().map((p) => `L ${p.x} ${p.y}`),
             'Z',
           ].join(' ');
-          const lineMax = maxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
-          const lineMin = minPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const lineMax = smoothMaxPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+          const lineMin = smoothMinPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
           paths.push(
             <g key={`env-${d.kind}-${em.element}`}>
               <path d={poly} fill={color} fillOpacity={0.12} stroke="none" />
-              <path d={lineMax} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
-              <path d={lineMin} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" strokeDasharray="5 3" />
+              <path data-envelope-line="max" d={lineMax} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" />
+              <path data-envelope-line="min" d={lineMin} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" strokeDasharray="5 3" />
             </g>,
           );
           const addCandidate = (
@@ -1382,7 +1443,7 @@ export function CanvasView({
         </g>
       );
     });
-  }, [diagram, elementsById, envelope, labelSeeds, nodesById, result, size, toS, viewSource]);
+  }, [diagram, elementsById, envelope, full, labelSeeds, nodesById, result, size, toS, viewSource]);
 
   // deformed shape
   const maxDisp = result?.maxDisplacement ?? 0;
@@ -1594,6 +1655,7 @@ export function CanvasView({
   ];
 
   const hasEnvelope = Boolean(envelope);
+  const envelopeView = viewSource === 'envelope' && envelope !== null;
   const viewOptions = [
     ...sources.map((src) => ({
       value: src.name,
@@ -1711,21 +1773,33 @@ export function CanvasView({
             ['deformed', 'δ', 'تغییرشکل', 'var(--deformed)', 'شکل تغییرشکل‌یافته'],
             ['loads', 'بار', 'بارها', 'var(--load)', 'بارها'],
           ] as const
-        ).map(([key, label, aria, tone, title]) => (
-          <button
-            key={key}
-            type="button"
-            title={title}
-            aria-label={aria}
-            aria-pressed={diagram[key]}
-            className={`diagram-btn ${diagram[key] ? 'is-active' : ''}`}
-            style={{ '--diagram-tone': tone } as React.CSSProperties}
-            onClick={() => onDiagramChange({ ...diagram, [key]: !diagram[key] })}
-          >
-            <span className="diagram-dot" />
-            {label}
-          </button>
-        ))}
+        ).map(([key, label, aria, tone, title]) => {
+          const disabled = envelopeView && (key === 'deformed' || key === 'loads');
+          const disabledTitle =
+            key === 'deformed'
+              ? 'در نمای پوش، شکل تغییرشکل نمایش داده نمی‌شود'
+              : 'در نمای پوش، بارها نمایش داده نمی‌شوند';
+          return (
+            <button
+              key={key}
+              type="button"
+              title={disabled ? disabledTitle : title}
+              aria-label={disabled ? `${aria} — ${disabledTitle}` : aria}
+              aria-pressed={diagram[key]}
+              aria-disabled={disabled}
+              disabled={disabled}
+              className={`diagram-btn ${diagram[key] ? 'is-active' : ''} ${disabled ? 'is-disabled' : ''}`}
+              style={{ '--diagram-tone': tone } as React.CSSProperties}
+              onClick={() => {
+                if (disabled) return;
+                onDiagramChange({ ...diagram, [key]: !diagram[key] });
+              }}
+            >
+              <span className="diagram-dot" />
+              {label}
+            </button>
+          );
+        })}
       </div>
 
       <div className="hud hud-zoom">

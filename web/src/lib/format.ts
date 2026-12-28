@@ -87,7 +87,26 @@ export interface MatrixScale {
   label: string;
 }
 
-/** Choose one common power-of-ten factor for a matrix or vector. */
+/** Format a nonzero value with at least `significant` significant digits. */
+function fmtSignificant(value: number, significant = 3): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value === 0) return '۰';
+  const abs = Math.abs(value);
+  const exp = Math.floor(Math.log10(abs));
+  if (exp >= -3 && exp < 6) {
+    const decimals = Math.max(0, significant - 1 - exp);
+    return formatFixed(value, decimals);
+  }
+  const mantissa = value / 10 ** exp;
+  return `${formatFixed(mantissa, Math.max(0, significant - 1))}×۱۰${superscript(exp)}`;
+}
+
+/**
+ * Choose one common power-of-ten factor so significant nonzero entries are at
+ * least 1 (and therefore show at least three significant digits with two
+ * decimals). Tiny numerical noise is ignored when choosing the factor, but is
+ * still formatted with three significant digits by `fmtScaled`.
+ */
 export function matrixScale(rows: number[][]): MatrixScale {
   let maxAbs = 0;
   for (const row of rows) {
@@ -96,7 +115,15 @@ export function matrixScale(rows: number[][]): MatrixScale {
     }
   }
   if (maxAbs === 0) return { factor: 1, exponent: 0, label: fmtPow10(0) };
-  const exponent = Math.floor(Math.log10(maxAbs));
+  const threshold = maxAbs * 1e-9;
+  let minSignificant = maxAbs;
+  for (const row of rows) {
+    for (const value of row) {
+      const abs = Math.abs(value);
+      if (Number.isFinite(value) && abs > threshold && abs < minSignificant) minSignificant = abs;
+    }
+  }
+  const exponent = Math.floor(Math.log10(minSignificant));
   return { factor: 10 ** exponent, exponent, label: fmtPow10(exponent) };
 }
 
@@ -105,9 +132,44 @@ export function fmtScaled(value: number, factor: number, digits = 2): string {
   if (!Number.isFinite(value)) return '—';
   if (value === 0) return '۰';
   const scaled = value / factor;
-  if (Math.abs(scaled) >= 0.5 * 10 ** -digits) return formatFixed(scaled, digits);
-  if (scaled === 0) return fmtSci(value, digits);
-  return fmtSci(scaled, digits);
+  if (Math.abs(scaled) >= 1) return formatFixed(scaled, digits);
+  return fmtSignificant(scaled, Math.max(3, digits + 1));
+}
+
+export interface EquilibriumLike {
+  sumFx: number;
+  sumFy: number;
+  sumMz: number;
+  residual: number;
+  ok: boolean;
+  scale: number;
+}
+
+export interface EquilibriumDisplay {
+  ok: boolean;
+  sumFx: string;
+  sumFy: string;
+  sumMz: string;
+  residual: string;
+}
+
+/**
+ * Display equilibrium sums as zero when they are inside the solver tolerance
+ * (residual / scale <= 1e-6). Above tolerance, show the real values and keep
+ * the warning state.
+ */
+export function equilibriumDisplay(eq: EquilibriumLike): EquilibriumDisplay {
+  const scale = Math.max(eq.scale, 1);
+  const forceTol = 1e-6 * scale;
+  const momentTol = forceTol * scale;
+  const show = (value: number, tol: number) => (Math.abs(value) <= tol ? '۰' : fmt(value, NUM_DECIMALS.equilibrium));
+  return {
+    ok: eq.ok,
+    sumFx: show(eq.sumFx, forceTol),
+    sumFy: show(eq.sumFy, forceTol),
+    sumMz: show(eq.sumMz, momentTol),
+    residual: eq.ok ? '۰' : fmt(eq.residual, NUM_DECIMALS.equilibrium),
+  };
 }
 
 /** Latin fixed-point number for CSV-like text and inputs. */

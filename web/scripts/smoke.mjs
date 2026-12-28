@@ -59,6 +59,8 @@ await settle(500);
 // 1 ─ initial example is solved live
 check('initial example shows 4 KPI cards', (await page.locator('.kpi-value').count()) === 4);
 check('equilibrium banner is green', (await page.locator('.status-banner.is-ok').count()) === 1);
+const eqText = await page.locator('.status-banner.is-ok .status-sub').innerText();
+check('equilibrium sums inside solver tolerance display as zero', eqText.includes('ΣFx = ۰') && eqText.includes('ΣFy = ۰') && eqText.includes('ΣM = ۰') && !eqText.includes('×۱۰'), eqText);
 const firstKpi = await page.locator('.kpi-value').first().innerText();
 check('max displacement is displayed in mm', firstKpi.includes('mm'), firstKpi);
 check('view selector shows the default case', (await page.locator('.view-select select').inputValue()) === 'D');
@@ -163,6 +165,25 @@ check('hover on a member shows x, M, V, N and displacement', hoverText.includes(
 await page.mouse.move(10, 10);
 await settle(120);
 check('hover card hides when leaving the member', (await page.locator('.hover-card').count()) === 0);
+await page.locator('.hud-zoom button[title="تنظیم دید روی مدل"]').click();
+await settle(250);
+const fitCheck = await page.evaluate(() => {
+  const boxOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  };
+  const overlaps = (a, b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+  const huds = [...document.querySelectorAll('.hud, .canvas-error')]
+    .map((el) => boxOf(el))
+    .filter((b) => b.w > 0 && b.h > 0);
+  const model = [...document.querySelectorAll('.member, .node-label, .load-label, .diagram-label')]
+    .map((el) => boxOf(el))
+    .filter((b) => b.w > 0 && b.h > 0);
+  let hits = 0;
+  for (const item of model) for (const hud of huds) if (overlaps(item, hud)) hits += 1;
+  return { huds: huds.length, model: model.length, hits };
+});
+check('fit to screen leaves margin around canvas HUD controls', fitCheck.huds > 0 && fitCheck.model > 0 && fitCheck.hits === 0, JSON.stringify(fitCheck));
 
 // 2 ─ every bundled example loads and solves
 const exampleChecks = [
@@ -210,12 +231,71 @@ check('inclined support angle is drawn', (await page.locator('.support-angle-lab
 await pickExample(/^حالت‌ها و ترکیب‌های بار /);
 check('combinations example opens in envelope view', (await page.locator('.view-select select').inputValue()) === 'envelope');
 check('source table lists 4 cases + 10 combinations', (await page.locator('.source-table tbody tr').count()) === 14);
+const envReactionCheck = await page.evaluate(() => {
+  const table = document.querySelector('.envelope-reactions-table');
+  if (!table) return null;
+  const rows = [...table.querySelectorAll('tbody tr')];
+  const cells = [...table.querySelectorAll('th, td')];
+  const wrap = table.closest('.table-wrap');
+  return {
+    cols: table.querySelectorAll('thead th').length,
+    rows: rows.length,
+    maxRows: rows.filter((r) => r.dataset.row === 'max').length,
+    minRows: rows.filter((r) => r.dataset.row === 'min').length,
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    wrapScroll: wrap?.scrollWidth ?? 0,
+    wrapClient: wrap?.clientWidth ?? 0,
+  };
+});
+check(
+  'envelope reactions table fits the panel with separate max/min rows',
+  Boolean(envReactionCheck) &&
+    envReactionCheck.cols === 5 &&
+    envReactionCheck.maxRows === 2 &&
+    envReactionCheck.minRows === 2 &&
+    envReactionCheck.clipped === 0 &&
+    envReactionCheck.wrapScroll <= envReactionCheck.wrapClient + 1,
+  JSON.stringify(envReactionCheck),
+);
+const envSmooth = await page.evaluate(() => {
+  const lines = [...document.querySelectorAll('[data-envelope-line]')];
+  return {
+    count: lines.length,
+    minSegments: lines.length ? Math.min(...lines.map((el) => ((el.getAttribute('d') ?? '').match(/L/g) ?? []).length)) : 0,
+  };
+});
+check('envelope diagram uses dense stations for smooth curves', envSmooth.count >= 2 && envSmooth.minSegments >= 100, JSON.stringify(envSmooth));
+const envButtons = await page.evaluate(() =>
+  [...document.querySelectorAll('.hud-diagrams .diagram-btn')].map((b) => ({
+    text: (b.textContent ?? '').trim(),
+    disabled: b.disabled,
+    title: b.title,
+    aria: b.getAttribute('aria-label') ?? '',
+  })),
+);
+const envDeformed = envButtons.find((b) => b.text === 'δ');
+const envLoads = envButtons.find((b) => b.text === 'بار');
+const envMoment = envButtons.find((b) => b.text === 'M');
+check(
+  'envelope view disables no-op deformed and load buttons with explanatory tooltips',
+  Boolean(envDeformed && envLoads && envMoment) &&
+    envDeformed.disabled &&
+    envLoads.disabled &&
+    !envMoment.disabled &&
+    envDeformed.title.includes('نمای پوش') &&
+    envLoads.title.includes('نمای پوش') &&
+    envDeformed.aria.includes('نمای پوش') &&
+    envLoads.aria.includes('نمای پوش'),
+  JSON.stringify(envButtons),
+);
 const sourceFit = await page.evaluate(() => {
   const wrap = document.querySelector('.source-table-wrap');
   const table = document.querySelector('.source-table');
   const cells = [...document.querySelectorAll('.source-table th, .source-table td')];
   const clipped = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length;
   const aligned = cells.every((el) => getComputedStyle(el).textAlign === 'center');
+  const terms = [...document.querySelectorAll('.source-table .combo-term')];
+  const termsUnbroken = terms.length > 0 && terms.every((el) => getComputedStyle(el).whiteSpace === 'nowrap' && el.getClientRects().length === 1);
   return {
     wrapScroll: wrap?.scrollWidth ?? 0,
     wrapClient: wrap?.clientWidth ?? 0,
@@ -223,11 +303,13 @@ const sourceFit = await page.evaluate(() => {
     tableClient: table?.clientWidth ?? 0,
     clipped,
     aligned,
+    terms: terms.length,
+    termsUnbroken,
   };
 });
 check(
   'states and combinations table fits the panel without horizontal scroll',
-  sourceFit.wrapScroll <= sourceFit.wrapClient + 1 && sourceFit.tableScroll <= sourceFit.tableClient + 1 && sourceFit.clipped === 0 && sourceFit.aligned,
+  sourceFit.wrapScroll <= sourceFit.wrapClient + 1 && sourceFit.tableScroll <= sourceFit.tableClient + 1 && sourceFit.clipped === 0 && sourceFit.aligned && sourceFit.termsUnbroken,
   JSON.stringify(sourceFit),
 );
 check('envelope banner is shown', (await page.locator('.status-banner.is-info').count()) === 1);
@@ -272,12 +354,20 @@ const traceCheck = await page.evaluate(() => {
   );
   const scales = [...document.querySelectorAll('.matrix-scale')].map((el) => el.textContent ?? '');
   const scaleOk = scales.length >= 4 && scales.every((text) => text.includes('ضریب مشترک'));
+  const scaleFormat = scales.length >= 4 && scales.every((text) => /ضریب مشترک:\s*(۱|×۱۰[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+)/.test(text.replace(/\s+/g, ' ')));
+  const toEn = (text) => text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
+  const sigDigits = (text) => {
+    const mantissa = toEn(text).replace('−', '-').split('×')[0];
+    return mantissa.replace(/[-.]/g, '').replace(/^0+/, '').length;
+  };
+  const cells = [...document.querySelectorAll('.matrix-table td')];
+  const nonzeroCells = cells.filter((el) => !el.classList.contains('is-zero'));
+  const significantOk = nonzeroCells.length > 0 && nonzeroCells.every((el) => sigDigits(el.textContent ?? '') >= 3);
   const sticky = [...document.querySelectorAll('.matrix-table thead th, .matrix-table tbody th')].every(
     (el) => getComputedStyle(el).position === 'sticky',
   );
   const corner = document.querySelector('.matrix-table thead th.matrix-corner');
   const cornerSticky = Boolean(corner && getComputedStyle(corner).position === 'sticky' && Number(getComputedStyle(corner).zIndex) >= 3);
-  const cells = [...document.querySelectorAll('.matrix-table td')];
   const zeroConsistent = cells.every(
     (el) => (el.classList.contains('is-zero') && el.textContent === '۰') || (!el.classList.contains('is-zero') && el.textContent !== '۰'),
   );
@@ -291,6 +381,8 @@ const traceCheck = await page.evaluate(() => {
     ltr,
     headerOrder,
     scaleOk,
+    scaleFormat,
+    significantOk,
     scales: scales.slice(0, 4),
     sticky,
     cornerSticky,
@@ -303,7 +395,12 @@ const traceCheck = await page.evaluate(() => {
 });
 check(
   'matrices K, K_ff and vectors are LTR with common scale labels',
-  traceCheck.matrixCount >= 3 && traceCheck.vectorCount >= 2 && traceCheck.ltr && traceCheck.headerOrder && traceCheck.scaleOk,
+  traceCheck.matrixCount >= 3 && traceCheck.vectorCount >= 2 && traceCheck.ltr && traceCheck.headerOrder && traceCheck.scaleOk && traceCheck.scaleFormat,
+  JSON.stringify(traceCheck),
+);
+check(
+  'matrix nonzero entries show at least three significant digits',
+  traceCheck.significantOk,
   JSON.stringify(traceCheck),
 );
 check(
@@ -436,7 +533,7 @@ await settle(250);
 check('third load case added', (await page.locator('.case-row').count()) === 3);
 await page.getByRole('button', { name: /افزودن ترکیب/ }).click();
 await settle(250);
-check('combination added with a generated name', (await page.locator('.combo-name').first().innerText()).trim() === '1.2D+1.6L');
+check('combination added with a generated name', (await page.locator('.combo-name').first().innerText()).replace(/\s+/g, '') === '1.2D+1.6L');
 await page.getByRole('button', { name: /ترکیب‌های پیش‌فرض/ }).click();
 await settle(250);
 check('default combination templates added', (await page.locator('.combo-card').count()) === 6, String(await page.locator('.combo-card').count()));
