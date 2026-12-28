@@ -439,6 +439,7 @@ export function CanvasView({
 }: CanvasViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
+  const [hudRects, setHudRects] = useState<LabelSeed[]>([]);
   const [view, setView] = useState<View>({ cx: 3, cy: 2, zoom: 70 });
   const [cursor, setCursor] = useState<P | null>(null);
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches);
@@ -480,6 +481,38 @@ export function CanvasView({
     return () => mq.removeEventListener('change', update);
   }, []);
 
+  const measureHuds = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const next: LabelSeed[] = [];
+    container.querySelectorAll<HTMLElement>('.hud, .canvas-error').forEach((hud) => {
+      if (hud.offsetParent === null) return;
+      const r = hud.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      next.push({ x: r.left - rect.left, y: r.top - rect.top, w: r.width, h: r.height });
+    });
+    setHudRects((prev) => {
+      if (
+        prev.length === next.length &&
+        prev.every(
+          (p, i) =>
+            Math.abs(p.x - next[i].x) < 0.5 &&
+            Math.abs(p.y - next[i].y) < 0.5 &&
+            Math.abs(p.w - next[i].w) < 0.5 &&
+            Math.abs(p.h - next[i].h) < 0.5,
+        )
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    measureHuds();
+  }, [measureHuds, size.w, size.h, compact, viewSource, diagram.deformed, tool, error, draft !== null, model]);
+
   const fit = useCallback(() => {
     const box = bbox(model);
     if (!box || size.w < 50 || size.h < 50) return;
@@ -519,11 +552,19 @@ export function CanvasView({
         }
       }
     }
-    const loadPad = diagram.loads ? (compact ? 18 : 34) : 0;
-    left += loadPad;
-    right += loadPad;
-    top += loadPad;
-    bottom += loadPad;
+    if (diagram.loads) {
+      if (compact) {
+        left += 18;
+        right += 18;
+        top += 50;
+        bottom += 18;
+      } else {
+        left += 34;
+        right += 34;
+        top += 34;
+        bottom += 34;
+      }
+    }
     const availW = Math.max(60, size.w - left - right);
     const availH = Math.max(60, size.h - top - bottom);
     const zoom = clamp(Math.min(availW / box.width, availH / box.height), 10, 160);
@@ -942,6 +983,46 @@ export function CanvasView({
     const addBoxSeed = (x: number, y: number, w: number, h: number) => {
       seeds.push({ x, y, w, h });
     };
+    const placeLoadLabel = (x: number, y: number, text: string, anchor: 'start' | 'middle' | 'end') => {
+      const w = text.length * 6.2 + 8;
+      const h = 16;
+      const clampX = (cx: number) =>
+        anchor === 'middle'
+          ? clamp(cx, w / 2 + 4, size.w - w / 2 - 4)
+          : anchor === 'end'
+            ? clamp(cx, w + 4, size.w - 4)
+            : clamp(cx, 4, size.w - w - 4);
+      const clampY = (cy: number) => clamp(cy, 14, size.h - 8);
+      const boxAt = (cx: number, cy: number): LabelSeed => {
+        const left = anchor === 'middle' ? cx - w / 2 : anchor === 'end' ? cx - w : cx;
+        return { x: left - 2, y: cy - 11, w: w + 4, h };
+      };
+      const obstacles = [...hudRects, ...seeds];
+      const offsets: Array<[number, number]> = [
+        [0, 0],
+        [0, 18],
+        [0, 36],
+        [0, 54],
+        [0, -18],
+        [0, -36],
+        [0, 72],
+        [28, 0],
+        [-28, 0],
+        [28, 18],
+        [-28, 18],
+        [28, 36],
+        [-28, 36],
+      ];
+      let best: { x: number; y: number; overlap: number } | null = null;
+      for (const [dx, dy] of offsets) {
+        const cx = clampX(x + dx);
+        const cy = clampY(y + dy);
+        const overlap = obstacles.reduce((sum, p) => sum + overlapArea(boxAt(cx, cy), p), 0);
+        if (overlap === 0) return { x: cx, y: cy };
+        if (!best || overlap < best.overlap) best = { x: cx, y: cy, overlap };
+      }
+      return best ?? { x: clampX(x), y: clampY(y) };
+    };
 
     model.distributed_loads.forEach((dl, idx) => {
       const alpha = factorOf(loadCaseOf(dl));
@@ -999,9 +1080,9 @@ export function CanvasView({
       const isLocal = dl.axes === 'local';
       const partial = a0 > 1e-9 || b0 < L - 1e-9;
       const fullLabel = `${label}${isLocal ? ' · محلی' : ''}${partial ? ` · ${fmt(a0, 1)}–${fmt(b0, 1)} m` : ''}`;
-      const labelW = fullLabel.length * 6.2 + 8;
-      const lx = clamp(mid.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
-      const ly = clamp(mid.y - 8, 14, size.h - 8);
+      const preferred = placeLoadLabel(mid.x, mid.y - 12, fullLabel, 'middle');
+      const lx = preferred.x;
+      const ly = preferred.y;
       addTextSeed(lx, ly, fullLabel, 'middle');
       distributedNodes.push(
         <g key={`dist-${idx}`}>
@@ -1043,11 +1124,11 @@ export function CanvasView({
       const len = 44;
       const tail = { x: p.x - dir.x * len, y: p.y - dir.y * len };
       const label = `${fmt(mag, 1)} kN`;
-      const labelW = label.length * 6.2 + 8;
-      const lx = clamp(tail.x, labelW / 2 + 4, size.w - labelW / 2 - 4);
-      const ly = clamp(tail.y - 6, 14, size.h - 8);
       addSegmentSeed(tail.x, tail.y, p.x, p.y, 4);
       addBoxSeed(p.x - 5, p.y - 5, 10, 10);
+      const preferred = placeLoadLabel(tail.x, tail.y - 12, label, 'middle');
+      const lx = preferred.x;
+      const ly = preferred.y;
       addTextSeed(lx, ly, label, 'middle');
       pointNodes.push(
         <g key={`pl-${idx}`}>
@@ -1076,10 +1157,10 @@ export function CanvasView({
         const avail = sign > 0 ? p.x - margin : size.w - margin - p.x;
         const length = clamp(avail - 8, 10, 42);
         const label = `${fmt(Math.abs(fx), 1)} kN`;
-        const labelW = label.length * 6.2 + 8;
-        const lx = clamp(p.x - sign * (length + 8), labelW / 2 + 4, size.w - labelW / 2 - 4);
-        const ly = clamp(p.y - 8, 14, size.h - 8);
         addSegmentSeed(p.x - sign * length, p.y, p.x - sign * 6, p.y, 4);
+        const preferred = placeLoadLabel(p.x - sign * (length + 8), p.y - 12, label, 'middle');
+        const lx = preferred.x;
+        const ly = preferred.y;
         addTextSeed(lx, ly, label, 'middle');
         items.push(
           <Arrow key="fx" x1={p.x - sign * length} y1={p.y} x2={p.x - sign * 6} y2={p.y} />,
@@ -1095,9 +1176,15 @@ export function CanvasView({
         const label = `${fmt(Math.abs(fy), 1)} kN`;
         const labelW = label.length * 6.2 + 8;
         const preferRight = p.x + 8 + labelW <= size.w - 4;
-        const lx = preferRight ? p.x + 8 : clamp(p.x - 8, labelW + 4, size.w - 4);
-        const ly = clamp(p.y + sign * (length + 8), 14, size.h - 8);
         addSegmentSeed(p.x, p.y + sign * length, p.x, p.y + sign * 6, 4);
+        const preferred = placeLoadLabel(
+          preferRight ? p.x + 8 : p.x - 8,
+          p.y + sign * (length + 12),
+          label,
+          preferRight ? 'start' : 'end',
+        );
+        const lx = preferred.x;
+        const ly = preferred.y;
         addTextSeed(lx, ly, label, preferRight ? 'start' : 'end');
         items.push(
           <Arrow key="fy" x1={p.x} y1={p.y + sign * length} x2={p.x} y2={p.y + sign * 6} />,
@@ -1110,9 +1197,15 @@ export function CanvasView({
         const label = `${fmt(Math.abs(mz), 1)} kN·m`;
         const labelW = label.length * 6.2 + 8;
         const preferRight = p.x + 22 + labelW <= size.w - 4;
-        const lx = preferRight ? p.x + 22 : clamp(p.x - 22, labelW + 4, size.w - 4);
-        const ly = clamp(p.y + 22, 14, size.h - 8);
         addBoxSeed(p.x - 20, p.y - 20, 40, 40);
+        const preferred = placeLoadLabel(
+          preferRight ? p.x + 22 : p.x - 22,
+          p.y + 22,
+          label,
+          preferRight ? 'start' : 'end',
+        );
+        const lx = preferred.x;
+        const ly = preferred.y;
         addTextSeed(lx, ly, label, preferRight ? 'start' : 'end');
         items.push(
           <MomentArrow key="mz" x={p.x} y={p.y} value={mz} />,
@@ -1133,13 +1226,14 @@ export function CanvasView({
     model.nodal_loads,
     model.point_loads,
     nodesById,
+    hudRects,
     size.h,
     size.w,
     toS,
   ]);
 
   const labelSeeds = useMemo<LabelSeed[]>(() => {
-    const seeds: LabelSeed[] = [...loadLayout.seeds];
+    const seeds: LabelSeed[] = [...loadLayout.seeds, ...hudRects];
     for (const n of model.nodes) {
       const p = toS(n.x, n.y);
       seeds.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
@@ -1174,7 +1268,7 @@ export function CanvasView({
       }
     }
     return seeds;
-  }, [loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
+  }, [hudRects, loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
 
   const diagramNodes = useMemo(() => {
     const showEnvelope = envelope !== null && viewSource === 'envelope';

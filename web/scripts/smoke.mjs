@@ -1187,6 +1187,21 @@ const mobileLabelCheck = await mobile.evaluate(() => {
   return { count: labels.length, overlaps: overlapsCount, hits };
 });
 check('mobile diagram labels avoid loads, arrows and supports', mobileLabelCheck.count > 0 && mobileLabelCheck.overlaps === 0, JSON.stringify(mobileLabelCheck));
+const mobileLabelHudCheck = () =>
+  mobile.evaluate(() => {
+    const boxOf = (el) => {
+      const r = el.getBoundingClientRect();
+      return { x: r.left, y: r.top, w: r.width, h: r.height };
+    };
+    const overlaps = (a, b) => !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+    const huds = [...document.querySelectorAll('.hud, .canvas-error')].map(boxOf).filter((b) => b.w > 0 && b.h > 0);
+    const labels = [...document.querySelectorAll('.diagram-label, .load-label')].map((el) => ({ text: el.textContent ?? '', ...boxOf(el) }));
+    const hits = [];
+    for (const label of labels) for (const hud of huds) if (overlaps(label, hud)) hits.push(label.text);
+    return { huds: huds.length, labels: labels.length, hits };
+  });
+const mobileHudCheck = await mobileLabelHudCheck();
+check('mobile labels avoid HUD controls', mobileHudCheck.huds > 0 && mobileHudCheck.labels > 0 && mobileHudCheck.hits.length === 0, JSON.stringify(mobileHudCheck));
 const overflow = await mobile.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 check('mobile has no horizontal overflow', overflow <= 1, `overflow ${overflow}px`);
 await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
@@ -1194,6 +1209,8 @@ await mobile.waitForTimeout(150);
 await mobile.getByRole('menuitem', { name: /^تیر ساده / }).click();
 await mobile.waitForTimeout(500);
 check('mobile example switch works', (await mobile.locator('.kpi-value').count()) === 4 && (await mobile.locator('.solver-pill.is-ok').count()) === 1);
+const mobileBeamHudCheck = await mobileLabelHudCheck();
+check('mobile beam labels avoid HUD controls', mobileBeamHudCheck.labels > 0 && mobileBeamHudCheck.hits.length === 0, JSON.stringify(mobileBeamHudCheck));
 await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
 await mobile.waitForTimeout(150);
 await mobile.getByRole('menuitem', { name: /^حالت‌ها و ترکیب‌های بار / }).click();
