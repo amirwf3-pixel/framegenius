@@ -128,18 +128,7 @@ export function ResultsPanel({
 }: ResultsPanelProps) {
   const [subTab, setSubTab] = useState<SubTab>('summary');
 
-  if (error) {
-    return (
-      <div className="error-card" role="alert">
-        <div className="error-head">
-          <IconAlert size={18} />
-          <span>تحلیل انجام نشد</span>
-        </div>
-        <p>{error}</p>
-        <p className="note">تکیه‌گاه‌ها، اتصال اعضا و مقادیر مقطع را بررسی کنید.</p>
-      </div>
-    );
-  }
+  if (error) return null;
   if (!full) return null;
 
   const env = full.envelope;

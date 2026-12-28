@@ -30,8 +30,9 @@ function check(name, condition, detail = '') {
 const settle = (ms = 220) => page.waitForTimeout(ms);
 const faToEn = (text) => text.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)));
 const stats = async () => {
-  const text = await page.locator('.panel-foot').innerText();
-  return [...text.matchAll(/[۰-۹]+/g)].map((m) => Number(faToEn(m[0])));
+  const meta = await page.locator('.model-strip-meta').innerText();
+  const foot = await page.locator('.panel-foot').innerText();
+  return [...meta.matchAll(/[۰-۹]+/g), ...foot.matchAll(/[۰-۹]+/g)].map((m) => Number(faToEn(m[0])));
 };
 const openExamples = async () => {
   await page.getByRole('button', { name: /مثال‌ها/ }).click();
@@ -58,6 +59,38 @@ await settle(500);
 
 // 1 ─ initial example is solved live
 check('initial example shows 4 KPI cards', (await page.locator('.kpi-value').count()) === 4);
+check('brand has no v2 badge and status is not live-analysis wording', (await page.locator('.brand-version').count()) === 0 && (await page.locator('.brand-name').innerText()).trim() === 'FrameGenius' && !(await page.locator('.solver-pill').innerText()).includes('تحلیل زنده'));
+check('panel header is short and node/member counts appear once', (await page.locator('.panel-sub').count()) === 0 && (await page.locator('.panel-title').innerText()).trim() === 'نتایج' && !(await page.locator('.panel-foot').innerText()).includes('گره') && !(await page.locator('.panel-foot').innerText()).includes('عضو') && (await page.locator('.model-strip-meta').innerText()).includes('گره') && (await page.locator('.model-strip-meta').innerText()).includes('عضو'));
+const contrastCheck = await page.evaluate(() => {
+  const parse = (value) => {
+    const hex = value.trim();
+    if (hex.startsWith('#')) {
+      const h = hex.slice(1);
+      const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+      return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+    }
+    const m = value.match(/\d+(?:\.\d+)?/g)?.map(Number) ?? [0, 0, 0];
+    return m.slice(0, 3);
+  };
+  const lum = (rgb) => {
+    const [r, g, b] = rgb.map((v) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const l1 = lum(a);
+    const l2 = lum(b);
+    return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+  };
+  const root = getComputedStyle(document.documentElement);
+  const surface = parse(root.getPropertyValue('--surface'));
+  const muted = parse(root.getPropertyValue('--muted'));
+  const ink2 = parse(root.getPropertyValue('--ink-2'));
+  return { muted: ratio(muted, surface), ink2: ratio(ink2, surface) };
+});
+check('muted and secondary text meet contrast on the surface', contrastCheck.muted >= 4.5 && contrastCheck.ink2 >= 4.5, JSON.stringify(contrastCheck));
 check('equilibrium banner is green', (await page.locator('.status-banner.is-ok').count()) === 1);
 const eqText = await page.locator('.status-banner.is-ok .status-sub').innerText();
 check('equilibrium sums inside solver tolerance display as zero', eqText.includes('ΣFx = ۰') && eqText.includes('ΣFy = ۰') && eqText.includes('ΣM = ۰') && !eqText.includes('×۱۰'), eqText);
@@ -499,6 +532,9 @@ await openExamples();
 await page.getByRole('menuitem', { name: /مدل خالی/ }).click();
 await settle(400);
 check('blank model has zero nodes', (await stats())[0] === 0, JSON.stringify(await stats()));
+const errorBanner = await page.locator('.analysis-error').innerText();
+const canvasError = await page.locator('.canvas-error').innerText();
+check('analysis error is clear in panel and canvas', errorBanner.includes('تحلیل انجام نشد') && errorBanner.includes('گره') && canvasError.includes('تحلیل انجام نشد') && canvasError.includes('گره'), `${errorBanner} | ${canvasError}`);
 const stage = page.locator('.stage');
 const box = await stage.boundingBox();
 const click = async (dx, dy) => {
@@ -550,6 +586,17 @@ await page.keyboard.press('Control+z');
 await settle(250);
 const afterUndo = await stats();
 check('undo restores the node and member', afterUndo[0] === 3 && afterUndo[1] === 2, JSON.stringify(afterUndo));
+await page.keyboard.press('Control+Shift+z');
+await settle(250);
+const afterRedo = await stats();
+check('redo restores the deleted node and member', afterRedo[0] === 2 && afterRedo[1] === 1, JSON.stringify(afterRedo));
+await page.keyboard.press('Control+z');
+await settle(250);
+const undoIcons = await page.evaluate(() => ({
+  undo: document.querySelector('button[aria-label="واگرد"] svg path')?.getAttribute('d') ?? '',
+  redo: document.querySelector('button[aria-label="از نو"] svg path')?.getAttribute('d') ?? '',
+}));
+check('undo and redo icons point in the RTL direction', undoIcons.undo.startsWith('M15 7l5 5') && undoIcons.redo.startsWith('M9 7L4 12'), JSON.stringify(undoIcons));
 
 // 6 ─ loads tab: cases, combinations, distributed and point loads
 await page.getByRole('tab', { name: 'بارها', exact: true }).click();
@@ -559,6 +606,19 @@ await page.getByLabel('عنوان حالت بار جدید').fill('بار زند
 await page.locator('.add-row').getByRole('button', { name: /افزودن/ }).click();
 await settle(250);
 check('new load case added', (await page.locator('.case-row').count()) === 2);
+const caseRowCheck = await page.evaluate(() => {
+  const row = document.querySelector('.case-row');
+  const pick = row?.querySelector('.case-pick');
+  const inputs = [...(row?.querySelectorAll('input') ?? [])].map((el) => el.value);
+  return {
+    pickText: (pick?.textContent ?? '').trim(),
+    pickAria: pick?.getAttribute('aria-label') ?? '',
+    inputs,
+    countText: (row?.querySelector('.case-count')?.textContent ?? '').trim(),
+  };
+});
+check('case row does not repeat D and count uses بار wording', caseRowCheck.pickText === '' && caseRowCheck.pickAria.includes('D') && caseRowCheck.inputs.includes('D') && caseRowCheck.countText.includes('بار'), JSON.stringify(caseRowCheck));
+check('loads panel replaces wx2/wy2 with end-value wording', !(await page.locator('.panel').innerText()).includes('wx2') && !(await page.locator('.panel').innerText()).includes('wy2') && (await page.locator('.panel').innerText()).includes('مقدار انتها'));
 await page.getByLabel('نام حالت بار جدید').fill('W');
 await page.locator('.add-row').getByRole('button', { name: /افزودن/ }).click();
 await settle(250);
@@ -573,9 +633,23 @@ await group('بارهای گسترده').getByRole('button', { name: /افزود
 await settle(250);
 const distCard = group('بارهای گسترده').locator('.load-card').first();
 const wyInput = distCard.locator('.field').filter({ hasText: 'wy ابتدا' }).locator('input');
-await wyInput.fill('-15');
+await wyInput.fill('abc');
+await settle(150);
+const invalidInput = await page.evaluate(() => {
+  const field = document.querySelector('.load-card .field.is-invalid');
+  const input = field?.querySelector('input');
+  return { invalid: Boolean(field), aria: input?.getAttribute('aria-invalid') ?? '', error: field?.querySelector('.field-error')?.textContent ?? '' };
+});
+check('invalid numeric input shows a Persian error message', invalidInput.invalid && invalidInput.aria === 'true' && invalidInput.error.includes('عدد معتبر'), JSON.stringify(invalidInput));
+await wyInput.fill('−۱۵');
 await wyInput.blur();
 await settle(300);
+const validInput = await page.evaluate(() => {
+  const field = [...document.querySelectorAll('.load-card .field')].find((el) => (el.textContent ?? '').includes('wy ابتدا'));
+  const input = field?.querySelector('input');
+  return { invalid: Boolean(document.querySelector('.load-card .field.is-invalid')), value: input?.value ?? '' };
+});
+check('Persian digits and minus sign are accepted and clear the error', !validInput.invalid && validInput.value === '-15', JSON.stringify(validInput));
 check('distributed load added and drawn', (await page.locator('.load-label').count()) >= 1);
 await group('بارهای متمرکز عضو').getByRole('button', { name: /افزودن/ }).click();
 await settle(250);
@@ -796,6 +870,36 @@ check(`large model hover responds quickly (${largeHoverMs} ms)`, largeHoverMs >=
 await page.mouse.move(10, 10);
 await settle(100);
 
+// 12b ─ resizable panel
+const panelBefore = await page.locator('.panel').boundingBox();
+const resizerBox = await page.locator('.panel-resizer').boundingBox();
+if (resizerBox) {
+  await page.mouse.move(resizerBox.x + resizerBox.width / 2, resizerBox.y + resizerBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(resizerBox.x - 70, resizerBox.y + resizerBox.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await settle(250);
+}
+const panelAfter = await page.locator('.panel').boundingBox();
+check('panel resizer changes panel width', Boolean(panelBefore && panelAfter) && panelAfter.width > panelBefore.width + 30, `${panelBefore?.width} -> ${panelAfter?.width}`);
+await page.locator('.panel-resizer').focus();
+await page.keyboard.press('ArrowRight');
+await page.keyboard.press('ArrowRight');
+await settle(200);
+const panelAfterKey = await page.locator('.panel').boundingBox();
+check('panel resizer supports keyboard adjustment', Boolean(panelAfter && panelAfterKey) && panelAfterKey.width < panelAfter.width - 20, `${panelAfter?.width} -> ${panelAfterKey?.width}`);
+const a11yCheck = await page.evaluate(() => {
+  const buttons = [...document.querySelectorAll('button')];
+  const unnamedButtons = buttons.filter((el) => !((el.getAttribute('aria-label') ?? '').trim() || (el.getAttribute('title') ?? '').trim() || (el.textContent ?? '').trim())).length;
+  const controls = [...document.querySelectorAll('input:not([type="file"]), select, textarea')];
+  const unnamedControls = controls.filter((el) => {
+    const label = el.closest('label')?.textContent?.trim() ?? '';
+    return !((el.getAttribute('aria-label') ?? '').trim() || (el.getAttribute('title') ?? '').trim() || label || (el.getAttribute('placeholder') ?? '').trim());
+  }).length;
+  return { buttons: buttons.length, unnamedButtons, controls: controls.length, unnamedControls };
+});
+check('all controls have tooltip or accessible label', a11yCheck.buttons > 0 && a11yCheck.controls > 0 && a11yCheck.unnamedButtons === 0 && a11yCheck.unnamedControls === 0, JSON.stringify(a11yCheck));
+
 // 13 ─ mobile layout
 const mobile = await context.newPage();
 await mobile.setViewportSize({ width: 390, height: 844 });
@@ -806,6 +910,7 @@ await mobile.evaluate(() => document.fonts.ready);
 await mobile.waitForTimeout(500);
 check('mobile shows workflow tabs', (await mobile.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
 check('mobile shows the results panel', (await mobile.locator('.panel').isVisible()) && (await mobile.locator('.kpi-value').count()) === 4);
+check('mobile hides the desktop panel resizer', (await mobile.locator('.panel-resizer').evaluate((el) => getComputedStyle(el).display)) === 'none');
 check('mobile shows the diagram toolbar', await mobile.locator('.hud-diagrams').isVisible());
 const mobileHudOverlap = await mobile.evaluate(() => {
   const a = document.querySelector('.hud-diagrams')?.getBoundingClientRect();
@@ -897,6 +1002,31 @@ check(
   JSON.stringify(mobileTrace),
 );
 check('mobile has no page errors', mobileErrors.length === 0, mobileErrors.join(' | '));
+
+const tablet = await browser.newPage();
+await tablet.setViewportSize({ width: 820, height: 1180 });
+await tablet.goto(baseUrl, { waitUntil: 'networkidle' });
+await tablet.evaluate(() => document.fonts.ready);
+await tablet.waitForTimeout(500);
+const tabletLayout = await tablet.evaluate(() => {
+  const workspace = document.querySelector('.workspace');
+  const canvas = document.querySelector('.canvas-area')?.getBoundingClientRect();
+  const panel = document.querySelector('.panel')?.getBoundingClientRect();
+  const resizer = document.querySelector('.panel-resizer');
+  return {
+    direction: workspace ? getComputedStyle(workspace).flexDirection : '',
+    panelBelow: Boolean(canvas && panel && panel.top >= canvas.bottom - 20),
+    panelWidth: panel?.width ?? 0,
+    viewport: window.innerWidth,
+    resizerHidden: resizer ? getComputedStyle(resizer).display === 'none' : true,
+  };
+});
+check(
+  'tablet layout stacks the panel below the canvas',
+  tabletLayout.direction === 'column' && tabletLayout.panelBelow && tabletLayout.panelWidth >= tabletLayout.viewport - 2 && tabletLayout.resizerHidden,
+  JSON.stringify(tabletLayout),
+);
+await tablet.close();
 
 // 14 ─ touch interaction on mobile
 const touchContext = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });

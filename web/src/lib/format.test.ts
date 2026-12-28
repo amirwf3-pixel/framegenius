@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { equilibriumDisplay, fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtSci, matrixScale } from './format';
+import { equilibriumDisplay, fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtSci, matrixScale, parseNumberInput } from './format';
 
 describe('Persian number formatting', () => {
   it('uses Persian digits, fixed decimals and no thousands separator', () => {
@@ -63,5 +63,15 @@ describe('Persian number formatting', () => {
 
   it('keeps Latin digits for export-like text', () => {
     expect(fmtLatin(1234.5, 2)).toBe('1234.5');
+  });
+
+  it('parses Persian and English numeric input and reports invalid or out-of-range values', () => {
+    expect(parseNumberInput('۱۲٫۵')).toEqual({ value: 12.5, error: null });
+    expect(parseNumberInput('-۲۰')).toEqual({ value: -20, error: null });
+    expect(parseNumberInput('−0.25')).toEqual({ value: -0.25, error: null });
+    expect(parseNumberInput('abc').error).toContain('عدد معتبر');
+    expect(parseNumberInput('').error).toContain('مقدار را وارد کنید');
+    expect(parseNumberInput('5', 0, 3).error).toContain('حداکثر');
+    expect(parseNumberInput('-5', 0, 3).error).toContain('حداقل');
   });
 });

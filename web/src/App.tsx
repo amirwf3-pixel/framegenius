@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { fmtInt } from './lib/format';
+import { clamp, fmtInt } from './lib/format';
 import { EXAMPLES, type Example } from './model/examples';
 import {
   DEFAULT_MEMBER,
@@ -20,6 +20,7 @@ import { ResultsPanel } from './ui/ResultsPanel';
 import { ReportModal } from './ui/ReportModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
 import {
+  IconAlert,
   IconChevron,
   IconDownload,
   IconFile,
@@ -84,6 +85,7 @@ export default function App() {
   const [viewSource, setViewSource] = useState<string>(() => defaultViewFor(EXAMPLES[0].model));
   const [activeCase, setActiveCase] = useState<string>('D');
   const [panelOpen, setPanelOpen] = useState(true);
+  const [panelWidth, setPanelWidth] = useState(() => (typeof window !== 'undefined' && window.innerWidth <= 1180 ? 390 : 440));
   const [past, setPast] = useState<FModel[]>([]);
   const [future, setFuture] = useState<FModel[]>([]);
   const [examplesOpen, setExamplesOpen] = useState(false);
@@ -94,12 +96,16 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const panelRef = useRef<HTMLElement | null>(null);
+  const resizeRef = useRef<{ startX: number; startWidth: number; onLeft: boolean } | null>(null);
 
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 2800);
     return () => window.clearTimeout(timer);
   }, [toast]);
+
+  useEffect(() => () => document.body.classList.remove('is-resizing-panel'), []);
 
   const { full, error } = useMemo<{ full: FullAnalysis | null; error: string | null }>(() => {
     const issues = validateModel(model);
@@ -173,6 +179,42 @@ export default function App() {
       return rest;
     });
   }, [model]);
+
+  const startPanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const rect = panel.getBoundingClientRect();
+    resizeRef.current = { startX: event.clientX, startWidth: rect.width, onLeft: rect.left < window.innerWidth / 2 };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    document.body.classList.add('is-resizing-panel');
+  };
+
+  const movePanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    const state = resizeRef.current;
+    if (!state) return;
+    const dx = event.clientX - state.startX;
+    const next = state.onLeft ? state.startWidth - dx : state.startWidth + dx;
+    setPanelWidth(clamp(next, 320, 640));
+  };
+
+  const endPanelResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current) return;
+    resizeRef.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    document.body.classList.remove('is-resizing-panel');
+  };
+
+  const onPanelResizeKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const panel = panelRef.current;
+    const onLeft = panel ? panel.getBoundingClientRect().left < window.innerWidth / 2 : true;
+    const delta = onLeft ? (event.key === 'ArrowLeft' ? 24 : -24) : (event.key === 'ArrowLeft' ? -24 : 24);
+    setPanelWidth((width) => clamp(width + delta, 320, 640));
+  };
 
   const deleteSelection = useCallback(() => {
     if (!selection) return;
@@ -360,13 +402,7 @@ export default function App() {
     updateModel({ ...model, ...patch }, false);
   };
 
-  const tabTitle = tab === 'model' ? 'مدل و ویرایش' : tab === 'loads' ? 'بارها و حالت‌ها' : 'نتایج تحلیل';
-  const tabSubtitle =
-    tab === 'model'
-      ? 'گره‌ها، اعضا، تکیه‌گاه‌ها و مصالح'
-      : tab === 'loads'
-        ? 'حالت‌ها، ترکیب‌ها و بارگذاری'
-        : 'خلاصه، جداول، پوش و مسیر محاسبه';
+  const tabTitle = tab === 'model' ? 'مدل' : tab === 'loads' ? 'بارها' : 'نتایج';
 
   return (
     <>
@@ -375,9 +411,7 @@ export default function App() {
           <div className="brand">
             <Logo size={34} />
             <div className="brand-text">
-              <span className="brand-name">
-                FrameGenius <span className="brand-version">v2</span>
-              </span>
+              <span className="brand-name">FrameGenius</span>
               <span className="brand-sub">میزکار تحلیل قاب و خرپای دوبعدی</span>
             </div>
           </div>
@@ -563,7 +597,7 @@ export default function App() {
               <IconSidebar size={17} />
             </button>
 
-            <button type="button" className="btn primary" title="گزارش قابل چاپ تحلیل" onClick={openReport}>
+            <button type="button" className="btn primary" title="گزارش قابل چاپ تحلیل" aria-label="گزارش قابل چاپ تحلیل" onClick={openReport}>
               <IconPrint size={16} />
               <span className="btn-label">گزارش</span>
             </button>
@@ -595,15 +629,37 @@ export default function App() {
             />
           </main>
 
-          <aside className={`panel ${panelOpen ? '' : 'is-collapsed'}`}>
+          {panelOpen ? (
+            <div
+              className="panel-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="تغییر عرض پنل"
+              aria-valuemin={320}
+              aria-valuemax={640}
+              aria-valuenow={Math.round(panelWidth)}
+              tabIndex={0}
+              title="کشیدن برای تغییر عرض پنل؛ با کلیدهای چپ و راست نیز قابل تنظیم است"
+              onPointerDown={startPanelResize}
+              onPointerMove={movePanelResize}
+              onPointerUp={endPanelResize}
+              onPointerCancel={endPanelResize}
+              onKeyDown={onPanelResizeKey}
+            />
+          ) : null}
+
+          <aside
+            ref={panelRef}
+            className={`panel ${panelOpen ? '' : 'is-collapsed'}`}
+            style={{ '--panel-width': `${panelWidth}px` } as React.CSSProperties}
+          >
             <div className="panel-head">
               <div className="panel-head-text">
                 <div className="panel-title">{tabTitle}</div>
-                <div className="panel-sub">{tabSubtitle}</div>
               </div>
-              <span className={`solver-pill ${error ? 'is-error' : 'is-ok'}`}>
+              <span className={`solver-pill ${error ? 'is-error' : 'is-ok'}`} title={error ? 'خطا در تحلیل مدل' : 'تحلیل با موفقیت انجام شد'}>
                 <span className="solver-dot" />
-                {error ? 'خطا' : 'تحلیل زنده'}
+                {error ? 'خطا' : 'حل‌شده'}
               </span>
             </div>
 
@@ -617,6 +673,16 @@ export default function App() {
             </div>
 
             <div className="panel-body">
+              {error ? (
+                <div className="analysis-error" role="alert">
+                  <div className="analysis-error-head">
+                    <IconAlert size={16} />
+                    <span>تحلیل انجام نشد</span>
+                  </div>
+                  <p>{error}</p>
+                  <p className="note">تکیه‌گاه‌ها، اتصال اعضا و مقادیر مقطع را بررسی کنید.</p>
+                </div>
+              ) : null}
               {tab === 'results' ? (
                 <ResultsPanel
                   key={exampleKey}
@@ -656,10 +722,6 @@ export default function App() {
             </div>
 
             <footer className="panel-foot">
-              <span>{fmtInt(model.nodes.length)} گره</span>
-              <span className="dot-sep">·</span>
-              <span>{fmtInt(model.elements.length)} عضو</span>
-              <span className="dot-sep">·</span>
               <span>
                 {fmtInt(model.nodal_loads.length + model.distributed_loads.length + (model.point_loads?.length ?? 0))} بار
               </span>

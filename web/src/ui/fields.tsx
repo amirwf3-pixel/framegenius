@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { editable } from '../lib/format';
+import { useEffect, useId, useState, type ReactNode } from 'react';
+import { editable, parseNumberInput } from '../lib/format';
 
 interface NumFieldProps {
   label: string;
@@ -31,35 +31,32 @@ export function NumField({
   compact,
 }: NumFieldProps) {
   const [text, setText] = useState(() => editable(value, precision));
+  const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
 
   useEffect(() => {
     setText((current) => {
-      const parsed = Number(current.replace('٫', '.').replace('−', '-'));
-      if (current.trim() !== '' && Number.isFinite(parsed) && Math.abs(parsed - value) < 1e-9) return current;
+      const parsed = parseNumberInput(current);
+      if (parsed.value !== null && Math.abs(parsed.value - value) < 1e-9) return current;
       return editable(value, precision);
     });
+    setError(null);
   }, [value, precision]);
 
-  const clampValue = (v: number): number => {
-    let out = v;
-    if (min !== undefined) out = Math.max(min, out);
-    if (max !== undefined) out = Math.min(max, out);
-    return out;
+  const commit = (raw: string) => {
+    const parsed = parseNumberInput(raw, min, max);
+    if (parsed.error || parsed.value === null) {
+      setError(parsed.error ?? 'عدد معتبر وارد کنید.');
+      return;
+    }
+    setError(null);
+    onChange(parsed.value);
   };
 
-  const commit = (raw: string) => {
-    const normalized = raw
-      .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-      .replace(/−/g, '-')
-      .replace(/٫/g, '.');
-    if (normalized.trim() === '' || normalized === '-' || normalized === '.' || normalized === '-.') return;
-    const parsed = Number(normalized);
-    if (!Number.isFinite(parsed)) return;
-    onChange(clampValue(parsed));
-  };
+  const hasError = Boolean(error) || Boolean(invalid);
 
   return (
-    <label className={`field ${compact ? 'is-compact' : ''} ${invalid ? 'is-invalid' : ''}`} title={hint}>
+    <label className={`field ${compact ? 'is-compact' : ''} ${hasError ? 'is-invalid' : ''}`} title={hint}>
       <span className="field-label">
         <span className="field-label-text">{label}</span>
         {unit ? <span className="field-unit">{unit}</span> : null}
@@ -71,19 +68,25 @@ export function NumField({
         value={text}
         step={step}
         disabled={disabled}
-        aria-invalid={invalid ? true : undefined}
+        aria-invalid={hasError ? true : undefined}
+        aria-describedby={error ? errorId : undefined}
         onChange={(event) => {
           const raw = event.target.value;
-          if (/^[-−0-9.,٫]*$/.test(raw)) {
-            setText(raw);
-            commit(raw);
-          }
+          setText(raw);
+          commit(raw);
         }}
-        onBlur={() => setText(editable(value, precision))}
+        onBlur={() => {
+          if (!error) setText(editable(value, precision));
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
         }}
       />
+      {error ? (
+        <span id={errorId} className="field-error" role="alert">
+          {error}
+        </span>
+      ) : null}
     </label>
   );
 }
@@ -129,6 +132,7 @@ export function TextField({ label, value, onChange, placeholder, dir = 'rtl', hi
 
 interface SelectFieldProps {
   label?: string;
+  ariaLabel?: string;
   value: string;
   options: Array<{ value: string; label: string }>;
   onChange: (value: string) => void;
@@ -136,12 +140,13 @@ interface SelectFieldProps {
   disabled?: boolean;
 }
 
-export function SelectField({ label, value, options, onChange, hint, disabled }: SelectFieldProps) {
+export function SelectField({ label, ariaLabel, value, options, onChange, hint, disabled }: SelectFieldProps) {
   return (
     <label className="field" title={hint}>
       {label ? <span className="field-label"><span className="field-label-text">{label}</span></span> : null}
       <select
         className="field-input field-select"
+        aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
@@ -196,6 +201,8 @@ export function Segmented<T extends string>({ options, value, onChange, ariaLabe
           type="button"
           role="tab"
           aria-selected={opt.value === value}
+          title={opt.label}
+          aria-label={opt.label}
           className={opt.value === value ? 'is-active' : ''}
           onClick={() => onChange(opt.value)}
         >

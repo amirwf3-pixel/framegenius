@@ -441,7 +441,7 @@ export function CanvasView({
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [view, setView] = useState<View>({ cx: 3, cy: 2, zoom: 70 });
   const [cursor, setCursor] = useState<P | null>(null);
-  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 980px)').matches);
+  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches);
   const [draft, setDraft] = useState<{ from: number; cursor: P; target: number | null } | null>(null);
   const [hover, setHover] = useState<{ element: number; x: number; sx: number; sy: number } | null>(null);
   const dragRef = useRef<Drag>(null);
@@ -473,7 +473,7 @@ export function CanvasView({
   }, []);
 
   useEffect(() => {
-    const mq = window.matchMedia('(max-width: 980px)');
+    const mq = window.matchMedia('(max-width: 1024px)');
     const update = () => setCompact(mq.matches);
     update();
     mq.addEventListener('change', update);
@@ -1754,6 +1754,7 @@ export function CanvasView({
             key={item.id}
             type="button"
             title={item.hint}
+            aria-label={item.label}
             aria-pressed={tool === item.id}
             className={`tool-btn ${tool === item.id ? 'is-active' : ''}`}
             onClick={() => onToolChange(item.id)}
@@ -1802,7 +1803,7 @@ export function CanvasView({
         })}
       </div>
 
-      <div className="hud hud-zoom">
+      <div className="hud hud-zoom" role="toolbar" aria-label="کنترل بزرگ‌نمایی">
         <button type="button" title="بزرگ‌نمایی" aria-label="بزرگ‌نمایی" onClick={() => zoomBy(1.25)}>
           <IconPlus size={16} />
         </button>
@@ -1866,7 +1867,8 @@ export function CanvasView({
 
       {error ? (
         <div className="canvas-error" role="alert">
-          {error}
+          <strong>تحلیل انجام نشد</strong>
+          <span>{error}</span>
         </div>
       ) : null}
       </div>

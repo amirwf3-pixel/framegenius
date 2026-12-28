@@ -136,6 +136,29 @@ export function fmtScaled(value: number, factor: number, digits = 2): string {
   return fmtSignificant(scaled, Math.max(3, digits + 1));
 }
 
+export interface ParsedNumberInput {
+  value: number | null;
+  error: string | null;
+}
+
+/** Parse Persian or English numeric input, including decimal separators and minus signs. */
+export function parseNumberInput(raw: string, min?: number, max?: number): ParsedNumberInput {
+  const trimmed = raw.trim();
+  if (trimmed === '') return { value: null, error: 'مقدار را وارد کنید.' };
+  const normalized = trimmed
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[−–—]/g, '-')
+    .replace(/٫/g, '.');
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) {
+    return { value: null, error: 'عدد معتبر وارد کنید (ارقام فارسی یا انگلیسی).' };
+  }
+  const value = Number(normalized);
+  if (!Number.isFinite(value)) return { value: null, error: 'عدد معتبر وارد کنید (ارقام فارسی یا انگلیسی).' };
+  if (min !== undefined && value < min) return { value: null, error: `مقدار باید حداقل ${fmt(min, 2)} باشد.` };
+  if (max !== undefined && value > max) return { value: null, error: `مقدار باید حداکثر ${fmt(max, 2)} باشد.` };
+  return { value, error: null };
+}
+
 export interface EquilibriumLike {
   sumFx: number;
   sumFy: number;
