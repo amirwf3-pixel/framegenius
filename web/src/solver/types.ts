@@ -275,6 +275,10 @@ export interface TraceMember {
   momentJ: number;
   fLocal: number[];
   fGlobal: number[];
+  kLocal: number[][];
+  transform: number[][];
+  fFixed: number[];
+  dLocal: number[];
 }
 
 export interface Trace {

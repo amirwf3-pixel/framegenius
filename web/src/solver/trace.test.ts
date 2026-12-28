@@ -50,6 +50,18 @@ describe('calculation trace', () => {
       expect(tm.momentJ).toBeCloseTo(mr.momentJ, 10);
       expect(tm.axialI).toBeCloseTo(mr.axialI, 10);
       expect(tm.shearJ).toBeCloseTo(mr.shearJ, 10);
+      expect(tm.kLocal).toHaveLength(6);
+      expect(tm.kLocal[0]).toHaveLength(6);
+      expect(tm.transform).toHaveLength(6);
+      expect(tm.transform[0]).toHaveLength(6);
+      expect(tm.fFixed).toHaveLength(6);
+      expect(tm.dLocal).toHaveLength(6);
+      for (let row = 0; row < 6; row += 1) {
+        for (let col = 0; col < 6; col += 1) {
+          const kd = tm.kLocal[row].reduce((sum, value, k) => sum + value * tm.dLocal[k], 0);
+          expect(kd + tm.fFixed[row]).toBeCloseTo(tm.fLocal[row], 8);
+        }
+      }
     });
   });
 

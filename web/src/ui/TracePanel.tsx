@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { equilibriumDisplay, fmt, fmtInt, fmtScaled, fmtSci, matrixScale, NUM_DECIMALS, type MatrixScale } from '../lib/format';
 import { AnalysisError, calculationTrace, formatFactor } from '../solver/analyze';
-import type { FModel, Trace } from '../solver/types';
+import type { FModel, Trace, TraceMember } from '../solver/types';
 import { CombinationName } from './CombinationName';
 import { IconAlert, IconCheck, IconClose, IconFit } from './Icons';
 
@@ -164,6 +164,88 @@ function VectorTable({
   );
 }
 
+function InlineMatrix({ title, labels, rows, rowLabels }: MatrixData) {
+  const scale = useMemo(() => matrixScale(rows), [rows]);
+  return (
+    <div className="trace-inline-matrix">
+      <div className="trace-inline-title">{title}</div>
+      <MatrixToolbar scale={scale} title={title} />
+      <MatrixGrid labels={labels} rows={rows} rowLabels={rowLabels} scale={scale} />
+    </div>
+  );
+}
+
+function InlineVector({ title, labels, values }: VectorData) {
+  const scale = useMemo(() => matrixScale([values]), [values]);
+  return (
+    <div className="trace-inline-matrix">
+      <div className="trace-inline-title">{title}</div>
+      <MatrixToolbar scale={scale} title={title} />
+      <VectorGrid labels={labels} values={values} scale={scale} />
+    </div>
+  );
+}
+
+function TraceStep({
+  number,
+  title,
+  formula,
+  defaultOpen = false,
+  children,
+}: {
+  number: number;
+  title: string;
+  formula?: string;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <details className="trace-step" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="trace-step-title">
+          <span className="trace-step-num">گام {fmtInt(number)}</span>
+          <span>{title}</span>
+        </span>
+        {formula ? (
+          <span className="trace-step-formula" dir="ltr">
+            {formula}
+          </span>
+        ) : null}
+      </summary>
+      <div className="trace-step-body">{children}</div>
+    </details>
+  );
+}
+
+function MemberTrace({ member }: { member: TraceMember }) {
+  const labels = ['i:ux', 'i:uy', 'i:rz', 'j:ux', 'j:uy', 'j:rz'];
+  const forceLabels = ['Fx_i', 'Fy_i', 'M_i', 'Fx_j', 'Fy_j', 'M_j'];
+  const dispLabels = ['u_i', 'v_i', 'θ_i', 'u_j', 'v_j', 'θ_j'];
+  return (
+    <details className="trace-block member-trace">
+      <summary>
+        <span>
+          عضو {fmtInt(member.element)} — {member.kind === 'frame' ? 'قاب' : 'خرپا'}
+        </span>
+        <span className="trace-dim" dir="ltr">
+          L = {fmt(member.length, NUM_DECIMALS.length)} m
+        </span>
+      </summary>
+      <div className="trace-member-body">
+        <div className="trace-inline-grid">
+          <InlineMatrix title="k_local (۶×۶)" labels={labels} rows={member.kLocal} rowLabels={labels} />
+          <InlineMatrix title="T (۶×۶)" labels={labels} rows={member.transform} rowLabels={labels} />
+          <InlineVector title="f_fixed" labels={forceLabels} values={member.fFixed} />
+          <InlineVector title="d_local" labels={dispLabels} values={member.dLocal} />
+          <InlineVector title="f_local" labels={forceLabels} values={member.fLocal} />
+          <InlineVector title="f_global" labels={forceLabels} values={member.fGlobal} />
+        </div>
+      </div>
+    </details>
+  );
+}
+
 function MatrixModal({ table, onClose }: { table: ExpandedTable; onClose: () => void }) {
   const scale = useMemo(
     () => (table.kind === 'matrix' ? matrixScale(table.rows) : matrixScale([table.values])),
@@ -199,6 +281,70 @@ function MatrixModal({ table, onClose }: { table: ExpandedTable; onClose: () => 
       </div>
     </div>
   );
+}
+
+function elementLength(model: FModel, elementId: number): number {
+  const el = model.elements.find((item) => item.id === elementId);
+  if (!el) return 0;
+  const a = model.nodes.find((node) => node.id === el.i);
+  const b = model.nodes.find((node) => node.id === el.j);
+  if (!a || !b) return 0;
+  return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+interface LoadRow {
+  kind: string;
+  location: string;
+  caseName: string;
+  factor: number;
+  values: string;
+}
+
+function buildLoadRows(model: FModel, factors: Array<[string, number]>): LoadRow[] {
+  const factorMap = new Map(factors);
+  const factorOf = (name?: string) => factorMap.get(name ?? 'D') ?? 0;
+  const rows: LoadRow[] = [];
+  for (const load of model.nodal_loads) {
+    const alpha = factorOf(load.load_case);
+    if (alpha === 0) continue;
+    rows.push({
+      kind: 'گرهی',
+      location: `گره ${fmtInt(load.node)}`,
+      caseName: load.load_case ?? 'D',
+      factor: alpha,
+      values: `Fx = ${fmt(alpha * load.fx, NUM_DECIMALS.force)} kN · Fy = ${fmt(alpha * load.fy, NUM_DECIMALS.force)} kN · Mz = ${fmt(alpha * load.mz, NUM_DECIMALS.moment)} kN·m`,
+    });
+  }
+  for (const dl of model.distributed_loads) {
+    const alpha = factorOf(dl.load_case);
+    if (alpha === 0) continue;
+    const L = elementLength(model, dl.element);
+    const a = dl.a ?? 0;
+    const b = dl.b ?? L;
+    const wx1 = alpha * dl.wx;
+    const wx2 = alpha * (dl.wx2 ?? dl.wx);
+    const wy1 = alpha * dl.wy;
+    const wy2 = alpha * (dl.wy2 ?? dl.wy);
+    rows.push({
+      kind: 'گسترده',
+      location: `عضو ${fmtInt(dl.element)} · ${fmt(a, NUM_DECIMALS.length)}–${fmt(b, NUM_DECIMALS.length)} m`,
+      caseName: dl.load_case ?? 'D',
+      factor: alpha,
+      values: `wx = ${fmt(wx1, NUM_DECIMALS.force)}→${fmt(wx2, NUM_DECIMALS.force)} kN/m · wy = ${fmt(wy1, NUM_DECIMALS.force)}→${fmt(wy2, NUM_DECIMALS.force)} kN/m · محورها: ${(dl.axes ?? 'global') === 'local' ? 'محلی' : 'سراسری'}`,
+    });
+  }
+  for (const pl of model.point_loads ?? []) {
+    const alpha = factorOf(pl.load_case);
+    if (alpha === 0) continue;
+    rows.push({
+      kind: 'متمرکز',
+      location: `عضو ${fmtInt(pl.element)} · a = ${fmt(pl.a, NUM_DECIMALS.length)} m`,
+      caseName: pl.load_case ?? 'D',
+      factor: alpha,
+      values: `Fx = ${fmt(alpha * pl.fx, NUM_DECIMALS.force)} kN · Fy = ${fmt(alpha * pl.fy, NUM_DECIMALS.force)} kN · محورها: ${(pl.axes ?? 'global') === 'local' ? 'محلی' : 'سراسری'}`,
+    });
+  }
+  return rows;
 }
 
 export function TracePanel({ model, source }: TracePanelProps) {
@@ -240,8 +386,11 @@ export function TracePanel({ model, source }: TracePanelProps) {
 
   const activeLabels = trace.activeDofs.map((dof) => trace.dofLabels[dof]);
   const restrainedLabels = trace.restrainedDofs.map((dof) => trace.dofLabels[dof]);
+  const activeSet = new Set(trace.activeDofs);
+  const restrainedSet = new Set(trace.restrainedDofs);
   const eq = trace.equilibrium;
   const eqView = equilibriumDisplay(eq);
+  const loadRows = buildLoadRows(model, trace.factors);
   const openMatrix = (title: string, labels: string[], rows: number[][], rowLabels?: string[], note?: string) =>
     setExpanded({ kind: 'matrix', title, labels, rows, rowLabels, note });
   const openVector = (title: string, labels: string[], values: number[], note?: string) =>
@@ -307,14 +456,88 @@ export function TracePanel({ model, source }: TracePanelProps) {
         </div>
       ) : null}
 
-      <section className="group">
-        <div className="group-head">
-          <h3>گام ۱ — دستگاه معادلات</h3>
-          <span className="group-hint">K·d = F</span>
+      <TraceStep number={1} title="مدل، درجات آزادی و بارها" formula="K·d = F" defaultOpen>
+        <p className="trace-formula">
+          دستگاه معادلات از جمع سختی اعضا ساخته می‌شود؛ درجات آزادی مهارشده حذف و نشست‌ها به سمت راست منتقل می‌شوند. بارهای
+          هر حالت با ضریب α در بردار F جمع می‌شوند: <span dir="ltr">F = Σ α_c F_c</span>.
+        </p>
+        <div className="trace-subhead">
+          <h4>درجات آزادی</h4>
+          <span className="group-hint">
+            {fmtInt(trace.activeDofs.length)} فعال · {fmtInt(trace.restrainedDofs.length)} مهارشده · {fmtInt(trace.inactiveDofs.length)} غیرفعال
+          </span>
         </div>
-        <p className="note">
-          ماتریس سختی سراسری از جمع ماتریس‌های محلی دوران‌یافتهٔ اعضا ساخته می‌شود؛ بارهای گسترده و متمرکز عضو به بار
-          گرهی معادل تبدیل و به بردار F اضافه می‌شوند. درجات آزادی مهارشده حذف و نشست‌ها به سمت راست منتقل می‌شوند.
+        <div className="table-wrap table-tall trace-table-wrap">
+          <table className="data-table compact trace-dof-table">
+            <thead>
+              <tr>
+                <th>درجهٔ آزادی</th>
+                <th>گره</th>
+                <th>مؤلفه</th>
+                <th>وضعیت</th>
+                <th>مقدار اجباری</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trace.dofLabels.map((label, dof) => {
+                const [node, component] = label.split(':');
+                const status = activeSet.has(dof) ? 'فعال' : restrainedSet.has(dof) ? 'مهارشده' : 'غیرفعال';
+                const prescribed = trace.prescribed?.[dof] ?? 0;
+                const prescribedText =
+                  Math.abs(prescribed) > 1e-12 ? `${fmt(prescribed, 4)} ${component === 'rz' ? 'rad' : 'm'}` : '—';
+                return (
+                  <tr key={label}>
+                    <td dir="ltr">{label}</td>
+                    <td>{node}</td>
+                    <td dir="ltr">{component}</td>
+                    <td>{status}</td>
+                    <td dir="ltr">{prescribedText}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="trace-subhead">
+          <h4>بارهای مؤثر</h4>
+          <span className="group-hint">مقادیر ضرب‌شده در ضریب α</span>
+        </div>
+        {loadRows.length > 0 ? (
+          <div className="table-wrap trace-table-wrap">
+            <table className="data-table compact trace-load-table">
+              <thead>
+                <tr>
+                  <th>نوع</th>
+                  <th>موقعیت</th>
+                  <th>حالت</th>
+                  <th>α</th>
+                  <th>مقادیر مؤثر</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loadRows.map((row, index) => (
+                  <tr key={`${row.kind}-${index}`}>
+                    <td>{row.kind}</td>
+                    <td>{row.location}</td>
+                    <td dir="ltr">{row.caseName}</td>
+                    <td dir="ltr">{fmt(row.factor, 2)}</td>
+                    <td dir="ltr" className="mono-cell">
+                      {row.values}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="note">برای این منبع بار غیرصفر تعریف نشده است.</p>
+        )}
+      </TraceStep>
+
+      <TraceStep number={2} title="ماتریس سختی و بردار بار" formula="K = Σ Tᵀ k_local T" defaultOpen>
+        <p className="trace-formula">
+          ماتریس سختی سراسری از جمع ماتریس‌های محلی دوران‌یافتهٔ اعضا ساخته می‌شود؛ بارهای گسترده و متمرکز عضو به بار گرهی
+          معادل تبدیل و به بردار F اضافه می‌شوند. درجات آزادی مهارشده حذف و نشست‌ها به سمت راست منتقل می‌شوند.
         </p>
         {trace.truncated ? (
           <p className="note">
@@ -368,13 +591,13 @@ export function TracePanel({ model, source }: TracePanelProps) {
             ) : null}
           </>
         )}
-      </section>
+      </TraceStep>
 
-      <section className="group">
-        <div className="group-head">
-          <h3>گام ۲ — حل دستگاه</h3>
-          <span className="group-hint">تجزیهٔ LU با محوربندی جزئی</span>
-        </div>
+      <TraceStep number={3} title="حل دستگاه و تغییرمکان‌ها" formula="d_f = K_ff⁻¹ F_f" defaultOpen>
+        <p className="trace-formula">
+          دستگاه کاهش‌یافته با تجزیهٔ LU و محوربندی جزئی حل می‌شود؛ سپس درجات مهارشده و نشست‌ها به بردار کامل d اضافه
+          می‌شوند و واکنش‌ها از <span dir="ltr">R = K·d − F</span> به دست می‌آیند.
+        </p>
         {trace.truncated ? (
           <p className="note">حل کامل انجام شده است؛ بردارهای پاسخ برای مدل بزرگ نمایش داده نمی‌شوند.</p>
         ) : (
@@ -417,16 +640,24 @@ export function TracePanel({ model, source }: TracePanelProps) {
         {trace.restrainedDofs.length > 0 ? (
           <p className="note">درجات مهارشده: {restrainedLabels.join('، ')}</p>
         ) : null}
-      </section>
+        <p className="note">
+          تلرانس تعادل حل‌گر: <span dir="ltr">|residual| / scale ≤ 1e-6</span>؛ مقادیر داخل تلرانس صفر نمایش داده می‌شوند.
+        </p>
+      </TraceStep>
 
-      <section className="group">
-        <div className="group-head">
-          <h3>گام ۳ — نیروهای انتهایی اعضا</h3>
+      <TraceStep number={4} title="نیروهای انتهایی اعضا" formula="f_local = k_local d_local + f_fixed" defaultOpen>
+        <p className="trace-formula">
+          نیروهای انتهایی محلی از <span dir="ltr">f_local = k_local·d_local + f_fixed</span> و نیروهای سراسری از{' '}
+          <span dir="ltr">f_global = Tᵀ·f_local</span> به دست می‌آیند. قرارداد علامت محلی: محور x از گرهٔ i به j، محور y
+          عمود بر آن؛ کشش محوری مثبت، لنگر افتادگی مثبت.
+        </p>
+        <div className="trace-subhead">
+          <h4>نیروهای انتهایی اعضا</h4>
           <span className="group-hint">
             {fmtInt(trace.members.length)} از {fmtInt(trace.memberCount)} عضو
           </span>
         </div>
-        <div className="table-wrap">
+        <div className="table-wrap trace-table-wrap">
           <table className="data-table compact">
             <thead>
               <tr>
@@ -458,6 +689,13 @@ export function TracePanel({ model, source }: TracePanelProps) {
             </tbody>
           </table>
         </div>
+        <div className="trace-subhead">
+          <h4>جزئیات عضو</h4>
+          <span className="group-hint">ماتریس محلی، دوران، نیروهای گیرداری و جابه‌جایی محلی</span>
+        </div>
+        {trace.members.map((member) => (
+          <MemberTrace key={member.element} member={member} />
+        ))}
         <details className="trace-block">
           <summary>
             <span>بردارهای نیروی محلی و سراسری اعضا</span>
@@ -491,10 +729,9 @@ export function TracePanel({ model, source }: TracePanelProps) {
           </div>
         </details>
         <p className="note">
-          قرارداد علامت محلی: محور x از گرهٔ i به j، محور y عمود بر آن؛ کشش محوری مثبت، لنگر افتادگی مثبت. نیروها بر حسب
-          kN و kN·m و جابه‌جایی‌ها بر حسب m و rad هستند.
+          نیروها بر حسب kN و kN·m و جابه‌جایی‌ها بر حسب m و rad هستند.
         </p>
-      </section>
+      </TraceStep>
 
       {expanded ? <MatrixModal table={expanded} onClose={() => setExpanded(null)} /> : null}
     </>

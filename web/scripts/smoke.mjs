@@ -329,6 +329,38 @@ await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
 await settle(250);
 check('trace shows the stiffness matrix', (await page.locator('.matrix-table').count()) >= 1);
 check('trace shows the equilibrium check', (await page.locator('.status-banner.is-ok').count()) === 1);
+const traceSteps = await page.evaluate(() => {
+  const steps = [...document.querySelectorAll('.trace-step')];
+  return {
+    count: steps.length,
+    titles: steps.map((el) => el.querySelector('summary')?.innerText ?? ''),
+    formulas: steps.map((el) => el.querySelector('.trace-step-formula')?.textContent ?? ''),
+    open: steps.filter((el) => el.open).length,
+    dofRows: document.querySelectorAll('.trace-dof-table tbody tr').length,
+    loadRows: document.querySelectorAll('.trace-load-table tbody tr').length,
+    memberDetails: document.querySelectorAll('.member-trace').length,
+    inlineMatrices: document.querySelectorAll('.trace-inline-matrix').length,
+  };
+});
+check(
+  'trace has four numbered collapsible steps with formulas and real data',
+  traceSteps.count === 4 &&
+    ['گام ۱', 'گام ۲', 'گام ۳', 'گام ۴'].every((label, index) => traceSteps.titles[index]?.includes(label)) &&
+    traceSteps.formulas.every((text) => text.length > 0) &&
+    traceSteps.open >= 1 &&
+    traceSteps.dofRows >= 9 &&
+    traceSteps.loadRows >= 1 &&
+    traceSteps.memberDetails >= 2 &&
+    traceSteps.inlineMatrices >= 4,
+  JSON.stringify(traceSteps),
+);
+await page.locator('.trace-step summary').first().click();
+await settle(120);
+const collapsed = await page.locator('.trace-step').first().evaluate((el) => el.open);
+await page.locator('.trace-step summary').first().click();
+await settle(120);
+const reopened = await page.locator('.trace-step').first().evaluate((el) => el.open);
+check('trace steps collapse and expand', collapsed === false && reopened === true, `${collapsed}/${reopened}`);
 const kffBlock = page.locator('.trace-block').filter({ hasText: 'K_ff' }).first();
 if ((await kffBlock.count()) > 0) {
   await kffBlock.locator('summary').click();

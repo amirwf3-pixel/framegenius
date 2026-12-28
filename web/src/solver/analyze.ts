@@ -1446,6 +1446,10 @@ export function calculationTrace(
       momentJ: last.moment,
       fLocal,
       fGlobal,
+      kLocal: g.kLocal.map((row) => row.slice()),
+      transform: g.T.map((row) => row.slice()),
+      fFixed: fFixed.slice(),
+      dLocal: dLocal.slice(),
     };
   });
 
