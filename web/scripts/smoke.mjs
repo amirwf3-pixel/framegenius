@@ -1,4 +1,4 @@
-// End-to-end smoke test for the FrameGenius v2 workbench (run against `vite preview`).
+// End-to-end smoke test for the FrameGenius workbench (run against `vite preview`).
 // Usage: npm run preview  →  node scripts/smoke.mjs
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
@@ -241,6 +241,7 @@ for (const [pattern, expected] of exampleChecks) {
 
 // 3 ─ feature-specific visuals
 await pickExample(/^خرپای وارن /);
+check('truss example uses only truss members without hinges', (await page.locator('.member-truss').count()) === 7 && (await page.locator('.hinge').count()) === 0);
 const trussMemberBox = await page.locator('.member').first().boundingBox();
 if (trussMemberBox) {
   await page.mouse.move(trussMemberBox.x + trussMemberBox.width / 2, trussMemberBox.y + trussMemberBox.height / 2);
@@ -253,12 +254,102 @@ await settle(100);
 await pickExample(/^بار متمرکز عضو /);
 check('member point load is drawn', (await page.locator('.point-load-dot').count()) === 1);
 await pickExample(/^بار ذوزنقه‌ای جزئی /);
-const trapLabel = await page.locator('.load-label').first().textContent();
-check('trapezoidal load label shows both intensities', trapLabel.includes('→'), trapLabel);
+const trapLabel = (await page.locator('.load-label').first().textContent()) ?? '';
+const trapKpis = await page.locator('.kpi-value').allInnerTexts();
+check(
+  'partial trapezoidal load shows both intensities and span',
+  trapLabel.includes('→') && trapLabel.includes('۱۰٫۰') && trapLabel.includes('۲۰٫۰') && trapLabel.includes('۱٫۰–۴٫۰'),
+  trapLabel,
+);
+check('partial trapezoidal load matches the analytical moment', trapKpis.some((text) => text.includes('۵۰٫۶۴')), trapKpis.join(' | '));
+await page.getByRole('tab', { name: 'بارها', exact: true }).click();
+await settle(200);
+const trapInputs = await group('بارهای گسترده').locator('.load-card').first().locator('input').evaluateAll((els) => els.map((el) => el.value));
+check('partial load card keeps a = 1 and b = 4', trapInputs.includes('1') && trapInputs.includes('4'), trapInputs.join(','));
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(200);
 await pickExample(/^نشست تکیه‌گاه /);
+const settleLabel = (await page.locator('.settle-label').textContent()) ?? '';
+const settleKpis = await page.locator('.kpi-value').allInnerTexts();
 check('settlement marker is drawn', (await page.locator('.settle-label').count()) === 1);
+check(
+  'settlement example shows 10 mm settlement and analytical moment',
+  settleLabel.includes('Δ') && settleLabel.includes('۱۰٫۰') && settleKpis.some((text) => text.includes('۲۳۱٫۶۹')),
+  `${settleLabel} | ${settleKpis.join(' | ')}`,
+);
 await pickExample(/^غلتک مایل /);
 check('inclined support angle is drawn', (await page.locator('.support-angle-label').count()) === 1);
+
+// hinge release, undo and local axes
+await pickExample(/^تیر مهارشده /);
+check('propped beam example draws one hinge release', (await page.locator('.hinge').count()) === 1);
+await page.getByRole('tab', { name: 'جداول', exact: true }).click();
+await settle(200);
+await page.locator('.data-table tbody tr').nth(3).click();
+await settle(200);
+await page.getByRole('tab', { name: 'مدل', exact: true }).click();
+await settle(200);
+const hingeChecked = await page.locator('.check-chip').filter({ hasText: 'مفصل ابتدا' }).locator('input').isChecked();
+check('hinge release is shown in the member inspector', hingeChecked);
+await page.locator('.check-chip').filter({ hasText: 'مفصل ابتدا' }).click();
+await settle(300);
+check(
+  'removing the hinge release updates the model and keeps it solvable',
+  (await page.locator('.hinge').count()) === 0 && (await page.locator('.solver-pill.is-ok').count()) === 1,
+);
+await page.getByRole('button', { name: 'واگرد' }).click();
+await settle(300);
+check(
+  'undo restores the hinge release',
+  (await page.locator('.hinge').count()) === 1 && (await page.locator('.solver-pill.is-ok').count()) === 1,
+);
+
+const inclinedLocal = {
+  name: 'تیر مایل با بار محلی',
+  nodes: [
+    { id: 1, x: 0, y: 0 },
+    { id: 2, x: 4, y: 3 },
+  ],
+  elements: [{ id: 1, i: 1, j: 2, type: 'frame', E: 200e6, A: 0.01, I: 0.0002, hinge_i: false, hinge_j: false }],
+  supports: [
+    { node: 1, ux: true, uy: true, rz: false },
+    { node: 2, ux: false, uy: true, rz: false },
+  ],
+  distributed_loads: [{ element: 1, wx: 0, wy: -10, axes: 'local' }],
+};
+await page.locator('input[type=file]').setInputFiles({
+  name: 'inclined-local.json',
+  mimeType: 'application/json',
+  buffer: Buffer.from(JSON.stringify(inclinedLocal)),
+});
+await settle(600);
+const localKpis = await page.locator('.kpi-value').allInnerTexts();
+check(
+  'inclined member with local load solves with analytical moment',
+  (await page.locator('.solver-pill.is-ok').count()) === 1 && localKpis.some((text) => text.includes('۳۱٫۲۵')),
+  localKpis.join(' | '),
+);
+await page.getByRole('tab', { name: 'بارها', exact: true }).click();
+await settle(200);
+const localCard = group('بارهای گسترده').locator('.load-card').first();
+check(
+  'local axes load is selected in the loads panel',
+  (await localCard.getByRole('tab', { name: 'محورهای محلی' }).getAttribute('aria-selected')) === 'true',
+);
+await localCard.getByRole('tab', { name: 'محورهای سراسری' }).click();
+await settle(350);
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(250);
+const globalKpis = await page.locator('.kpi-value').allInnerTexts();
+check('switching the load to global axes changes the response', globalKpis.some((text) => text.includes('۲۵٫۰۰')), globalKpis.join(' | '));
+await page.getByRole('tab', { name: 'بارها', exact: true }).click();
+await settle(200);
+await group('بارهای گسترده').locator('.load-card').first().getByRole('tab', { name: 'محورهای محلی' }).click();
+await settle(350);
+await page.getByRole('tab', { name: 'نتایج', exact: true }).click();
+await settle(250);
+const localAgainKpis = await page.locator('.kpi-value').allInnerTexts();
+check('switching back to local axes restores the local response', localAgainKpis.some((text) => text.includes('۳۱٫۲۵')), localAgainKpis.join(' | '));
 
 // 4 ─ combinations, envelope and trace
 await pickExample(/^حالت‌ها و ترکیب‌های بار /);
@@ -386,6 +477,26 @@ check(
     traceSteps.memberDetails >= 2 &&
     traceSteps.inlineMatrices >= 4,
   JSON.stringify(traceSteps),
+);
+const traceLayout = await page.evaluate(() => {
+  const steps = [...document.querySelectorAll('.trace-step')];
+  const blocks = [...document.querySelectorAll('.trace-block')];
+  const first = steps[0];
+  return {
+    steps: steps.length,
+    stepsClipped: steps.filter((el) => el.scrollHeight > el.clientHeight + 1).length,
+    blocksClipped: blocks.filter((el) => el.scrollHeight > el.clientHeight + 1).length,
+    firstStepHeight: first?.getBoundingClientRect().height ?? 0,
+    firstBodyHeight: first?.querySelector('.trace-step-body')?.getBoundingClientRect().height ?? 0,
+  };
+});
+check(
+  'trace steps and blocks expand to show their full content',
+  traceLayout.steps === 4 &&
+    traceLayout.stepsClipped === 0 &&
+    traceLayout.blocksClipped === 0 &&
+    traceLayout.firstStepHeight > traceLayout.firstBodyHeight,
+  JSON.stringify(traceLayout),
 );
 await page.locator('.trace-step summary').first().click();
 await settle(120);
@@ -597,6 +708,31 @@ const undoIcons = await page.evaluate(() => ({
   redo: document.querySelector('button[aria-label="از نو"] svg path')?.getAttribute('d') ?? '',
 }));
 check('undo and redo icons point in the RTL direction', undoIcons.undo.startsWith('M15 7l5 5') && undoIcons.redo.startsWith('M9 7L4 12'), JSON.stringify(undoIcons));
+const historyButtons = await page.evaluate(() => ({
+  undoDisabled: document.querySelector('button[aria-label="واگرد"]')?.disabled ?? null,
+  redoDisabled: document.querySelector('button[aria-label="از نو"]')?.disabled ?? null,
+}));
+check('undo and redo buttons reflect available history', historyButtons.undoDisabled === false && historyButtons.redoDisabled === false, JSON.stringify(historyButtons));
+await page.getByRole('button', { name: 'از نو' }).click();
+await settle(250);
+const afterRedoButton = await stats();
+check('redo button restores the deleted node and member', afterRedoButton[0] === 2 && afterRedoButton[1] === 1, JSON.stringify(afterRedoButton));
+await page.getByRole('button', { name: 'واگرد' }).click();
+await settle(250);
+const afterUndoButton = await stats();
+check('undo button restores the node and member', afterUndoButton[0] === 3 && afterUndoButton[1] === 2, JSON.stringify(afterUndoButton));
+await page.getByRole('button', { name: 'گره', exact: true }).click();
+await click(700, 300);
+await settle(250);
+const afterNewEdit = await stats();
+const redoAfterEdit = await page.getByRole('button', { name: 'از نو' }).isDisabled();
+check('a new edit clears the redo stack', afterNewEdit[0] === 4 && redoAfterEdit, JSON.stringify(afterNewEdit));
+await page.getByRole('button', { name: 'واگرد' }).click();
+await settle(250);
+const afterUndoNewEdit = await stats();
+check('undo after a new edit returns to the previous model', afterUndoNewEdit[0] === 3 && afterUndoNewEdit[1] === 2, JSON.stringify(afterUndoNewEdit));
+await page.getByRole('button', { name: 'انتخاب', exact: true }).click();
+await settle(150);
 
 // 6 ─ loads tab: cases, combinations, distributed and point loads
 await page.getByRole('tab', { name: 'بارها', exact: true }).click();
@@ -767,6 +903,104 @@ check(
   reportCheck.count > 0 && reportCheck.aligned && reportCheck.clipped === 0 && reportCheck.fit && !reportCheck.grouping,
   JSON.stringify(reportCheck),
 );
+await page.emulateMedia({ media: 'print' });
+const printCheck = await page.evaluate(() => {
+  const pageRules = [];
+  for (const sheet of document.styleSheets) {
+    try {
+      for (const rule of sheet.cssRules) {
+        if (rule.cssText.startsWith('@page')) pageRules.push(rule.cssText);
+      }
+    } catch {
+      // ignore inaccessible stylesheets
+    }
+  }
+  const q = (sel) => document.querySelector(sel);
+  const cs = (sel) => (q(sel) ? getComputedStyle(q(sel)) : null);
+  const isGray = (value) => {
+    const m = value.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    return !m || (m[1] === m[2] && m[2] === m[3]);
+  };
+  const textEls = [...document.querySelectorAll('.report-sheet h1, .report-sheet h2, .report-sheet p, .report-sheet th, .report-sheet td, .report-sheet span, .report-sheet strong, .report-sheet small')];
+  const nonGrayText = textEls.filter((el) => !isGray(getComputedStyle(el).color)).length;
+  const nonGrayBg = [...document.querySelectorAll('.report-sheet *')].filter((el) => {
+    const bg = getComputedStyle(el).backgroundColor;
+    return bg !== 'rgba(0, 0, 0, 0)' && !isGray(bg);
+  }).length;
+  const svgs = [...document.querySelectorAll('.report-sheet svg')];
+  const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];
+  const wraps = [...document.querySelectorAll('.sheet-table-wrap')];
+  return {
+    pageRules,
+    toolbarDisplay: cs('.report-toolbar')?.display,
+    overlayPosition: cs('.report-overlay')?.position,
+    sheetColor: cs('.report-sheet')?.color,
+    sheetBg: cs('.report-sheet')?.backgroundColor,
+    thColor: cs('.sheet-table th')?.color,
+    tdColor: cs('.sheet-table td')?.color,
+    eqBg: cs('.sheet-eq')?.backgroundColor,
+    eqColor: cs('.sheet-eq')?.color,
+    svgFilters: svgs.map((el) => getComputedStyle(el).filter),
+    nonGrayText,
+    nonGrayBg,
+    figureBreak: cs('.sheet-figure')?.breakInside,
+    theadDisplay: cs('.sheet-table thead')?.display,
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    wrapOverflow: wraps.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+  };
+});
+check(
+  'print stylesheet defines A4 page size and margins',
+  printCheck.pageRules.some((rule) => /size:\s*a4/i.test(rule) && /margin:\s*12mm 10mm 14mm/i.test(rule)),
+  printCheck.pageRules.join(' | '),
+);
+check(
+  'print report is black-and-white with hidden app chrome and grayscale figures',
+  printCheck.toolbarDisplay === 'none' &&
+    printCheck.overlayPosition === 'static' &&
+    printCheck.sheetColor === 'rgb(0, 0, 0)' &&
+    printCheck.sheetBg === 'rgb(255, 255, 255)' &&
+    printCheck.thColor === 'rgb(0, 0, 0)' &&
+    printCheck.tdColor === 'rgb(0, 0, 0)' &&
+    printCheck.eqBg === 'rgb(255, 255, 255)' &&
+    printCheck.eqColor === 'rgb(0, 0, 0)' &&
+    printCheck.nonGrayText === 0 &&
+    printCheck.nonGrayBg === 0 &&
+    printCheck.svgFilters.length >= 2 &&
+    printCheck.svgFilters.every((filter) => filter.includes('grayscale(1)')) &&
+    printCheck.figureBreak === 'avoid' &&
+    printCheck.theadDisplay === 'table-header-group',
+  JSON.stringify(printCheck),
+);
+await page.setViewportSize({ width: 718, height: 1000 });
+await settle(150);
+const printFit = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];
+  const wraps = [...document.querySelectorAll('.sheet-table-wrap')];
+  return {
+    sheetWidth: document.querySelector('.report-sheet')?.getBoundingClientRect().width ?? 0,
+    clipped: cells.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+    wrapOverflow: wraps.filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+  };
+});
+check(
+  'print report tables fit A4 content width without clipping',
+  printFit.sheetWidth <= 720 && printFit.clipped === 0 && printFit.wrapOverflow === 0,
+  JSON.stringify(printFit),
+);
+await page.setViewportSize({ width: 1440, height: 900 });
+const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true });
+const pdfText = pdf.toString('latin1');
+const mediaBox = pdfText.match(/\/MediaBox\s*\[([^\]]+)\]/);
+const dims = mediaBox ? mediaBox[1].trim().split(/\s+/).map(Number) : [];
+const pdfPages = (pdfText.match(/\/Type\s*\/Page\b/g) ?? []).length;
+check(
+  'print PDF uses A4 page size',
+  pdfText.startsWith('%PDF') && dims.length === 4 && Math.abs(dims[2] - 595.28) < 2 && Math.abs(dims[3] - 841.89) < 2 && pdfPages >= 1,
+  `${dims.join('x')} pages=${pdfPages}`,
+);
+await page.emulateMedia({ media: 'screen' });
+await settle(200);
 await page.keyboard.press('Escape');
 await settle(250);
 check('report closes with Escape', (await page.locator('.report-sheet').count()) === 0);

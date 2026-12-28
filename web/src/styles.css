@@ -1,4 +1,4 @@
-/* FrameGenius v2 — 2027 minimal RTL workbench */
+/* FrameGenius — minimal RTL workbench */
 
 :root {
   color-scheme: light dark;
@@ -2339,7 +2339,6 @@ body.is-resizing-panel {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface);
-  overflow: hidden;
 }
 
 .trace-step > summary {
@@ -2499,7 +2498,6 @@ body.is-resizing-panel {
   border: 1px solid var(--line);
   border-radius: 12px;
   background: var(--surface-2);
-  overflow: hidden;
 }
 
 .trace-block summary {
@@ -3280,32 +3278,193 @@ kbd {
   }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 12mm 10mm 14mm;
+}
+
 @media print {
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto;
+    overflow: visible;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
   body {
-    background: #ffffff;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   .app-shell,
-  .report-toolbar {
+  .report-toolbar,
+  .modal-overlay,
+  .matrix-modal-overlay,
+  .toast {
     display: none !important;
   }
 
   .report-overlay {
     position: static;
+    inset: auto;
     padding: 0;
     overflow: visible;
-    background: #ffffff;
+    background: #ffffff !important;
   }
 
   .report-sheet {
+    --ink: #000000;
+    --ink-2: #111111;
+    --muted: #333333;
+    --line: #777777;
+    --line-strong: #000000;
+    --surface: #ffffff;
+    --surface-2: #ffffff;
+    --surface-3: #ffffff;
+    --panel: #ffffff;
+    --bg: #ffffff;
+    --accent: #000000;
+    --accent-2: #000000;
+    --accent-soft: #ffffff;
+    --accent-ink: #000000;
+    --moment: #000000;
+    --shear: #444444;
+    --axial: #666666;
+    --deformed: #000000;
+    --load: #000000;
+    --settle: #000000;
+    --ok: #000000;
+    --warn: #000000;
+    --danger: #000000;
+    --ok-soft: #ffffff;
+    --warn-soft: #ffffff;
+    --danger-soft: #ffffff;
     width: 100%;
+    max-width: none;
     margin: 0;
     padding: 0;
     border-radius: 0;
     box-shadow: none;
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 10pt;
+    line-height: 1.55;
+    orphans: 3;
+    widows: 3;
+  }
+
+  .sheet-head {
+    border-bottom-color: #000000;
+  }
+
+  .sheet-brand-sub,
+  .sheet-date,
+  .sheet-desc,
+  .sheet-kpis span,
+  .sheet-kpis small,
+  .sheet-meta,
+  .sheet-muted,
+  .sheet-footer {
+    color: #222222 !important;
+  }
+
+  .sheet-title,
+  .sheet-section h2,
+  .sheet-kpis strong {
+    color: #000000 !important;
+  }
+
+  .sheet-figure {
+    border-color: #000000;
+    background: #ffffff !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-sheet svg {
+    filter: grayscale(1);
+  }
+
+  .sheet-figure svg {
+    max-height: 105mm;
+    filter: grayscale(1) contrast(1.15);
+  }
+
+  .sheet-section {
+    break-inside: auto;
+  }
+
+  .sheet-section h2 {
+    border-bottom-color: #000000;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .sheet-kpis > div {
+    background: #ffffff !important;
+    border-color: #555555;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 
   .sheet-table-wrap {
-    overflow: visible;
+    overflow: visible !important;
+  }
+
+  .sheet-table {
+    font-size: 8.5pt;
+  }
+
+  .sheet-table th,
+  .sheet-table td {
+    border-color: #555555 !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .sheet-table th {
+    background: #eeeeee !important;
+    border-color: #000000 !important;
+  }
+
+  .sheet-table thead {
+    display: table-header-group;
+  }
+
+  .sheet-table tfoot {
+    display: table-footer-group;
+  }
+
+  .sheet-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sheet-eq,
+  .sheet-error {
+    border: 1px solid #000000;
+    background: #ffffff !important;
+    color: #000000 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .sheet-eq.is-warn {
+    border-style: dashed;
+  }
+
+  .sheet-footer {
+    border-top-color: #000000;
+  }
+
+  .report-sheet a {
+    color: #000000;
+    text-decoration: none;
   }
 }
