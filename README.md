@@ -1,5 +1,7 @@
 # FrameGenius
 
+[![CI](https://github.com/amirwf3-pixel/FrameGenius/actions/workflows/ci.yml/badge.svg)](https://github.com/amirwf3-pixel/FrameGenius/actions/workflows/ci.yml)
+
 میزکار تحلیل دوبعدی قاب و خرپا با روش سختی مستقیم (Direct Stiffness Method).
 
 [دموی زنده](https://amirwf3-pixel.github.io/framegenius/) · [اعتبارسنجی و بنچمارک‌ها](docs/verification.md) · [ورودی‌ها و محدوده‌ها](docs/inputs.md) · [مثال‌های JSON](examples/)
