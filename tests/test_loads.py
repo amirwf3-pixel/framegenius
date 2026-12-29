@@ -69,8 +69,8 @@ def test_point_load_shear_jump_and_stations() -> None:
     assert any(abs(x - 2.0) < 1e-12 for x in xs)
     before = min(stations, key=lambda s: abs(s.x - (2.0 - 1e-6 * 6.0)))
     at = min(stations, key=lambda s: abs(s.x - 2.0))
-    assert before.shear == pytest.approx(-40.0 / 3.0, rel=1e-9)
-    assert at.shear == pytest.approx(20.0 / 3.0, rel=1e-9)
+    assert before.shear == pytest.approx(40.0 / 3.0, rel=1e-9)
+    assert at.shear == pytest.approx(-20.0 / 3.0, rel=1e-9)
     assert before.moment == pytest.approx(at.moment, abs=1e-4)
     assert at.moment == pytest.approx(80.0 / 3.0, rel=1e-9)
 

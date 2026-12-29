@@ -170,11 +170,16 @@ def test_cli_analyze_json_includes_cases_combinations_and_envelope(capsys) -> No
     payload = json.loads(capsys.readouterr().out)
     assert payload["load_case"] == "D"
     assert len(payload["cases"]) == 4
-    assert len(payload["combinations"]) == 5
+    assert len(payload["combinations"]) == 10
     assert payload["envelope"]["sources"] == [
-        "1.25D+1.6L",
-        "1.25D+1.6L+1.6W",
-        "1.25D+1.6L-1.6W",
+        "1.4D",
+        "1.2D+1.6L",
+        "1.2D+1.0L+1.6W",
+        "1.2D+1.0L-1.6W",
+        "1.2D+1.0L+1.0E",
+        "1.2D+1.0L-1.0E",
+        "0.9D+1.6W",
+        "0.9D-1.6W",
         "0.9D+1.0E",
         "0.9D-1.0E",
     ]
@@ -189,7 +194,7 @@ def test_cli_analyze_text_and_md_include_cases_and_envelope(capsys) -> None:
     assert "Load cases" in text
     assert "Combinations" in text
     assert "Envelope over" in text
-    assert "1.25D+1.6L+1.6W" in text
+    assert "1.2D+1.0L+1.6W" in text
     assert main(["analyze", str(example), "--format", "md"]) == 0
     md = capsys.readouterr().out
     assert "## Load cases and combinations" in md
@@ -210,7 +215,7 @@ def test_cli_csv_export(tmp_path: Path, capsys) -> None:
 def test_cli_dxf_export(tmp_path: Path, capsys) -> None:
     example = ROOT / "examples" / "frame-combinations.json"
     out = tmp_path / "model.dxf"
-    assert main(["dxf", str(example), "--out", str(out), "--source", "1.25D+1.6L+1.6W", "--diagrams", "moment,shear"]) == 0
+    assert main(["dxf", str(example), "--out", str(out), "--source", "1.2D+1.0L+1.6W", "--diagrams", "moment,shear"]) == 0
     assert "wrote DXF" in capsys.readouterr().out
     text = out.read_text(encoding="utf-8")
     assert text.startswith("0\nSECTION")
@@ -223,13 +228,13 @@ def test_cli_dxf_export(tmp_path: Path, capsys) -> None:
 
 def test_cli_trace_text_and_json(capsys) -> None:
     example = ROOT / "examples" / "frame-combinations.json"
-    assert main(["trace", str(example), "--source", "1.25D+1.6L"]) == 0
+    assert main(["trace", str(example), "--source", "1.2D+1.6L"]) == 0
     text = capsys.readouterr().out
     assert "calculation trace" in text
     assert "equilibrium: OK" in text
-    assert main(["trace", str(example), "--source", "1.25D+1.6L", "--format", "json"]) == 0
+    assert main(["trace", str(example), "--source", "1.2D+1.6L", "--format", "json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["source"] == "1.25D+1.6L"
+    assert payload["source"] == "1.2D+1.6L"
     assert payload["kind"] == "combination"
     assert payload["equilibrium"]["ok"] is True
     assert payload["K"] is not None

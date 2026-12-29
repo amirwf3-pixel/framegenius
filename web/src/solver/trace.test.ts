@@ -50,20 +50,32 @@ describe('calculation trace', () => {
       expect(tm.momentJ).toBeCloseTo(mr.momentJ, 10);
       expect(tm.axialI).toBeCloseTo(mr.axialI, 10);
       expect(tm.shearJ).toBeCloseTo(mr.shearJ, 10);
+      expect(tm.kLocal).toHaveLength(6);
+      expect(tm.kLocal[0]).toHaveLength(6);
+      expect(tm.transform).toHaveLength(6);
+      expect(tm.transform[0]).toHaveLength(6);
+      expect(tm.fFixed).toHaveLength(6);
+      expect(tm.dLocal).toHaveLength(6);
+      for (let row = 0; row < 6; row += 1) {
+        for (let col = 0; col < 6; col += 1) {
+          const kd = tm.kLocal[row].reduce((sum, value, k) => sum + value * tm.dLocal[k], 0);
+          expect(kd + tm.fFixed[row]).toBeCloseTo(tm.fLocal[row], 8);
+        }
+      }
     });
   });
 
   it('solves a combination directly and matches superposition', () => {
     const model = loadExample('frame-combinations.json');
     const full = analyzeFull(model);
-    const combo = full.combinations.find((cr) => cr.name === '1.25D+1.6L+1.6W')?.result;
+    const combo = full.combinations.find((cr) => cr.name === '1.2D+1.0L+1.6W')?.result;
     expect(combo).toBeDefined();
     if (!combo) return;
-    const trace = calculationTrace(model, '1.25D+1.6L+1.6W');
+    const trace = calculationTrace(model, '1.2D+1.0L+1.6W');
     expect(trace.kind).toBe('combination');
     expect(trace.factors).toEqual([
-      ['D', 1.25],
-      ['L', 1.6],
+      ['D', 1.2],
+      ['L', 1.0],
       ['W', 1.6],
     ]);
     expect(trace.equilibrium.ok).toBe(true);

@@ -24,7 +24,7 @@ export interface MemberDefaults {
   I_cm4: number;
 }
 
-export const DEFAULT_MEMBER: MemberDefaults = { type: 'frame', E_GPa: 30, A_cm2: 900, I_cm4: 540000 };
+export const DEFAULT_MEMBER: MemberDefaults = { type: 'frame', E_GPa: 30, A_cm2: 1800, I_cm4: 540000 };
 
 export const GPa_TO_KN_M2 = 1e6;
 export const CM2_TO_M2 = 1e-4;
@@ -402,7 +402,7 @@ export function withSection(model: FModel, elementId: number, section: FSection)
   if (!el) return model;
   if (section.preset === 'rect') {
     const b = section.b ?? 300;
-    const h = section.h ?? 500;
+    const h = section.h ?? 600;
     const [aCm2, iCm4] = rectSection(b, h);
     return patchElement(model, elementId, {
       A: aCm2 * CM2_TO_M2,
@@ -554,7 +554,7 @@ export function sanitizeModel(raw: unknown): { model: FModel } | { error: string
       j: num(item.j),
       type,
       E: num(item.E, 30e6),
-      A: num(item.A, 0.09),
+      A: num(item.A, 0.18),
       I: type === 'frame' ? num(item.I, 0.0054) : 0,
       hinge_i: Boolean(item.hinge_i),
       hinge_j: Boolean(item.hinge_j),

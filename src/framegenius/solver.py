@@ -17,6 +17,7 @@ from .element import (
     EMPTY_LOADS,
     LocalLoads,
     Matrix,
+    ParticularSolution,
     PointForce,
     Trapezoid,
     condense_releases,
@@ -25,8 +26,10 @@ from .element import (
     local_frame_stiffness,
     local_truss_stiffness,
     matvec,
+    particular_solution,
     recover_released,
     sample_at,
+    shape_functions,
     station_grid,
     transformation,
     transpose,
@@ -86,6 +89,7 @@ class MemberResult:
     local_displacements: tuple[float, float, float, float, float, float]
     node_forces: tuple[float, float, float, float, float, float]
     stations: tuple[Station, ...]
+    loads: LocalLoads = EMPTY_LOADS
 
 
 @dataclass(frozen=True)
@@ -710,6 +714,7 @@ def _member_results(
                     f_global[5],
                 ),
                 stations=st,
+                loads=loads,
             )
         )
     return out
@@ -801,20 +806,34 @@ def _equilibrium_check(
     )
 
 
-def _force_range(members: tuple[MemberResult, ...], attr: str, case: str) -> Range:
-    best_max: Extreme | None = None
-    best_min: Extreme | None = None
+def _force_ranges(
+    members: tuple[MemberResult, ...], case: str
+) -> tuple[Range, Range, Range]:
+    """Moment, shear and axial ranges in one pass over all member stations."""
+    m_max = m_min = s_max = s_min = a_max = a_min = None
     for m in members:
+        eid = m.element
         for s in m.stations:
-            v = float(getattr(s, attr))
-            if best_max is None or v > best_max.value:
-                best_max = Extreme(value=v, element=m.element, x=s.x, case=case)
-            if best_min is None or v < best_min.value:
-                best_min = Extreme(value=v, element=m.element, x=s.x, case=case)
-    if best_max is None or best_min is None:
+            v = s.moment
+            if m_max is None or v > m_max.value:
+                m_max = Extreme(value=v, element=eid, x=s.x, case=case)
+            if m_min is None or v < m_min.value:
+                m_min = Extreme(value=v, element=eid, x=s.x, case=case)
+            v = s.shear
+            if s_max is None or v > s_max.value:
+                s_max = Extreme(value=v, element=eid, x=s.x, case=case)
+            if s_min is None or v < s_min.value:
+                s_min = Extreme(value=v, element=eid, x=s.x, case=case)
+            v = s.axial
+            if a_max is None or v > a_max.value:
+                a_max = Extreme(value=v, element=eid, x=s.x, case=case)
+            if a_min is None or v < a_min.value:
+                a_min = Extreme(value=v, element=eid, x=s.x, case=case)
+    if m_max is None or m_min is None or s_max is None or s_min is None or a_max is None or a_min is None:
         zero = Extreme(value=0.0, case=case)
-        return Range(max=zero, min=zero)
-    return Range(max=best_max, min=best_min)
+        rng = Range(max=zero, min=zero)
+        return rng, rng, rng
+    return Range(max=m_max, min=m_min), Range(max=s_max, min=s_min), Range(max=a_max, min=a_min)
 
 
 def _node_range(
@@ -836,20 +855,135 @@ def _node_range(
     return Range(max=best_max, min=best_min)
 
 
-def _summary(case: str, nodes: tuple[NodeResult, ...], members: tuple[MemberResult, ...]) -> Summary:
-    disp: Extreme | None = None
-    for n in nodes:
-        mag = math.hypot(n.ux, n.uy)
-        if disp is None or mag > disp.value:
-            disp = Extreme(value=mag, node=n.node, case=case)
+def _member_displacement_at(
+    member: MemberResult,
+    el: Element,
+    x: float,
+    particular: ParticularSolution | None = None,
+) -> float:
+    """Total displacement magnitude at ``x`` along a member (Hermite + particular)."""
+    L = member.length
+    xi = x / L
+    u_i, v_i, t_i, u_j, v_j, t_j = member.local_displacements
+    if member.kind == "truss":
+        u = (1.0 - xi) * u_i + xi * u_j
+        v = (1.0 - xi) * v_i + xi * v_j
+    else:
+        n1, n2, n3, n4, n5, n6 = shape_functions(xi)
+        u = n1 * u_i + n4 * u_j
+        v = n2 * v_i + n3 * L * t_i + n5 * v_j + n6 * L * t_j
+        if particular is None:
+            particular = particular_solution(member.loads, L, el.E, el.A, el.I)
+        u_p, v_p = particular.evaluate(x)
+        u += u_p
+        v += v_p
+    c = math.cos(member.angle)
+    s = math.sin(member.angle)
+    return math.hypot(c * u - s * v, s * u + c * v)
+
+
+def _max_member_displacement(
+    members: tuple[MemberResult, ...], model: Model, case: str
+) -> Extreme:
+    """Search every member for the maximum displacement magnitude."""
+    elements = {e.id: e for e in model.elements}
+    best: tuple[float, MemberResult, float] | None = None
+    for member in members:
+        el = elements.get(member.element)
+        if el is None:
+            continue
+        L = member.length
+        particular = (
+            particular_solution(member.loads, L, el.E, el.A, el.I)
+            if member.kind != "truss"
+            else None
+        )
+        xs = [s.x for s in member.stations]
+        if len(xs) < 17:
+            n = 9
+            xs.extend(L * i / (n - 1) for i in range(n))
+        xs = sorted(set(xs))
+        vals = [_member_displacement_at(member, el, x, particular) for x in xs]
+        idx = max(range(len(vals)), key=vals.__getitem__)
+        x_best = xs[idx]
+        v_best = vals[idx]
+        lo = xs[idx - 1] if idx > 0 else xs[idx]
+        hi = xs[idx + 1] if idx + 1 < len(xs) else xs[idx]
+        if hi > lo:
+            gr = (math.sqrt(5.0) - 1.0) / 2.0
+            a, b = lo, hi
+            c = b - gr * (b - a)
+            d = a + gr * (b - a)
+            fc = _member_displacement_at(member, el, c, particular)
+            fd = _member_displacement_at(member, el, d, particular)
+            for _ in range(16):
+                if fc > fd:
+                    b = d
+                    d = c
+                    fd = fc
+                    c = b - gr * (b - a)
+                    fc = _member_displacement_at(member, el, c, particular)
+                else:
+                    a = c
+                    c = d
+                    fc = fd
+                    d = a + gr * (b - a)
+                    fd = _member_displacement_at(member, el, d, particular)
+            x_ref = 0.5 * (a + b)
+            v_ref = _member_displacement_at(member, el, x_ref, particular)
+            if v_ref > v_best:
+                x_best, v_best = x_ref, v_ref
+        if best is None or v_best > best[0]:
+            best = (v_best, member, x_best)
+    if best is None:
+        return Extreme(value=0.0, case=case)
+    value, member, x = best
+    node: int | None = None
+    el = elements[member.element]
+    tol = 1e-9 * max(member.length, 1.0)
+    if x <= tol:
+        node = el.i
+    elif member.length - x <= tol:
+        node = el.j
+    return Extreme(value=value, element=member.element, x=x, node=node, case=case)
+
+
+def _placeholder_summary(case: str) -> Summary:
+    """Cheap placeholder used before the final station refinement."""
+    zero = Extreme(value=0.0, case=case)
+    rng = Range(max=zero, min=zero)
     return Summary(
-        moment=_force_range(members, "moment", case),
-        shear=_force_range(members, "shear", case),
-        axial=_force_range(members, "axial", case),
+        moment=rng,
+        shear=rng,
+        axial=rng,
+        ux=rng,
+        uy=rng,
+        rz=rng,
+        displacement=zero,
+        rx=rng,
+        ry=rng,
+        rm=rng,
+    )
+
+
+def _summary(
+    case: str, nodes: tuple[NodeResult, ...], members: tuple[MemberResult, ...], model: Model
+) -> Summary:
+    disp = _max_member_displacement(members, model, case)
+    if disp.value <= 0.0:
+        for n in nodes:
+            mag = math.hypot(n.ux, n.uy)
+            if mag > disp.value:
+                disp = Extreme(value=mag, node=n.node, case=case)
+    moment, shear, axial = _force_ranges(members, case)
+    return Summary(
+        moment=moment,
+        shear=shear,
+        axial=axial,
         ux=_node_range(nodes, "ux", case),
         uy=_node_range(nodes, "uy", case),
         rz=_node_range(nodes, "rz", case),
-        displacement=disp if disp is not None else Extreme(value=0.0, case=case),
+        displacement=disp,
         rx=_node_range(nodes, "rx", case, only_restrained=True),
         ry=_node_range(nodes, "ry", case, only_restrained=True),
         rm=_node_range(nodes, "rm", case, only_restrained=True),
@@ -878,11 +1012,7 @@ def _solve_case(prep: _Prepared, case_name: str, stations: int) -> AnalysisResul
     )
     nodes_t = tuple(node_results)
     members_t = tuple(member_results)
-    max_disp = max((math.hypot(n.ux, n.uy) for n in nodes_t), default=0.0)
     max_rot = max((abs(n.rz) for n in nodes_t), default=0.0)
-    max_moment = max((abs(s.moment) for m in members_t for s in m.stations), default=0.0)
-    max_shear = max((abs(s.shear) for m in members_t for s in m.stations), default=0.0)
-    max_axial = max((abs(s.axial) for m in members_t for s in m.stations), default=0.0)
     inactive_labels = tuple(
         f"node {prep.node_ids[i // 3]}:{_DOF_NAMES[i % 3]}" for i in sorted(prep.inactive)
     )
@@ -891,13 +1021,13 @@ def _solve_case(prep: _Prepared, case_name: str, stations: int) -> AnalysisResul
         nodes=nodes_t,
         members=members_t,
         equilibrium=equilibrium,
-        max_displacement=max_disp,
+        max_displacement=0.0,
         max_rotation=max_rot,
-        max_moment=max_moment,
-        max_shear=max_shear,
-        max_axial=max_axial,
+        max_moment=0.0,
+        max_shear=0.0,
+        max_axial=0.0,
         inactive_dofs=inactive_labels,
-        summary=_summary(case_name, nodes_t, members_t),
+        summary=_placeholder_summary(case_name),
         load_case=case_name,
         kind="case",
         factors=((case_name, 1.0),),
@@ -948,6 +1078,8 @@ def _combine_results(
         ld = [0.0] * 6
         nf = [0.0] * 6
         station_vals: list[list[tuple[float, float, float]]] = []
+        dist: list[Trapezoid] = []
+        pts: list[PointForce] = []
         for name, alpha in factors:
             mr = case_results[name].members[idx]
             axial_i += alpha * mr.axial_i
@@ -959,6 +1091,19 @@ def _combine_results(
             for k in range(6):
                 ld[k] += alpha * mr.local_displacements[k]
                 nf[k] += alpha * mr.node_forces[k]
+            for tr in mr.loads.distributed:
+                dist.append(
+                    Trapezoid(
+                        tr.a,
+                        tr.b,
+                        alpha * tr.wx1,
+                        alpha * tr.wx2,
+                        alpha * tr.wy1,
+                        alpha * tr.wy2,
+                    )
+                )
+            for pf in mr.loads.points:
+                pts.append(PointForce(pf.a, alpha * pf.px, alpha * pf.py))
             station_vals.append([(alpha * s.axial, alpha * s.shear, alpha * s.moment) for s in mr.stations])
         st: list[Station] = []
         for si, s0 in enumerate(base_m.stations):
@@ -981,6 +1126,7 @@ def _combine_results(
                 local_displacements=(ld[0], ld[1], ld[2], ld[3], ld[4], ld[5]),
                 node_forces=(nf[0], nf[1], nf[2], nf[3], nf[4], nf[5]),
                 stations=tuple(st),
+                loads=LocalLoads(tuple(dist), tuple(pts)),
             )
         )
 
@@ -1002,23 +1148,19 @@ def _combine_results(
     )
     nodes_t = tuple(nodes)
     members_t = tuple(members)
-    max_disp = max((math.hypot(n.ux, n.uy) for n in nodes_t), default=0.0)
     max_rot = max((abs(n.rz) for n in nodes_t), default=0.0)
-    max_moment = max((abs(s.moment) for m in members_t for s in m.stations), default=0.0)
-    max_shear = max((abs(s.shear) for m in members_t for s in m.stations), default=0.0)
-    max_axial = max((abs(s.axial) for m in members_t for s in m.stations), default=0.0)
     return AnalysisResult(
         model=model,
         nodes=nodes_t,
         members=members_t,
         equilibrium=eq,
-        max_displacement=max_disp,
+        max_displacement=0.0,
         max_rotation=max_rot,
-        max_moment=max_moment,
-        max_shear=max_shear,
-        max_axial=max_axial,
+        max_moment=0.0,
+        max_shear=0.0,
+        max_axial=0.0,
         inactive_dofs=first.inactive_dofs,
-        summary=_summary(combo.name, nodes_t, members_t),
+        summary=_placeholder_summary(combo.name),
         load_case=combo.name,
         kind="combination",
         factors=factors,
@@ -1143,7 +1285,7 @@ def _envelope(sources: list[CaseResult]) -> Envelope:
     for name, res in zip(names, results):
         e = res.summary.displacement
         if disp_best is None or e.value > disp_best.value:
-            disp_best = Extreme(value=e.value, node=e.node, case=name)
+            disp_best = Extreme(value=e.value, element=e.element, x=e.x, node=e.node, case=name)
     if disp_best is None:
         disp_best = Extreme(value=0.0, case=names[0])
 
@@ -1171,18 +1313,19 @@ def _envelope(sources: list[CaseResult]) -> Envelope:
 def _refine_grid(prep: _Prepared, results: list[AnalysisResult]) -> dict[int, tuple[float, ...]]:
     """Add exact zero-shear positions (moment extrema) to the shared station grid."""
     grid: dict[int, tuple[float, ...]] = {}
+    member_maps = [{m.element: m for m in res.members} for res in results]
     for g in prep.geoms:
         eid = g.element.id
         base = list(prep.station_xs[eid])
         extra: list[float] = []
-        for res in results:
-            loads = prep.case_loads.get(res.load_case, {}).get(eid, EMPTY_LOADS)
-            if not loads.distributed and not loads.points:
-                continue
-            member = next((m for m in res.members if m.element == eid), None)
+        for mmap in member_maps:
+            member = mmap.get(eid)
             if member is None:
                 continue
-            f_local = [-member.axial_i, -member.shear_i, -member.moment_i, 0.0, 0.0, 0.0]
+            loads = member.loads
+            if not loads.distributed and not loads.points:
+                continue
+            f_local = [-member.axial_i, member.shear_i, -member.moment_i, 0.0, 0.0, 0.0]
             extra.extend(zero_shear_points(f_local, loads, g.length))
         if not extra:
             grid[eid] = tuple(base)
@@ -1200,15 +1343,14 @@ def _refine_grid(prep: _Prepared, results: list[AnalysisResult]) -> dict[int, tu
 def _refine_result(
     prep: _Prepared, result: AnalysisResult, grid: dict[int, tuple[float, ...]]
 ) -> AnalysisResult:
-    loads_by_el = prep.case_loads.get(result.load_case, {}) if result.kind == "case" else {}
     members: list[MemberResult] = []
     for m in result.members:
         xs = grid.get(m.element)
         if xs is None:
             members.append(m)
             continue
-        loads = loads_by_el.get(m.element, EMPTY_LOADS)
-        f_local = [-m.axial_i, -m.shear_i, -m.moment_i, 0.0, 0.0, 0.0]
+        loads = m.loads
+        f_local = [-m.axial_i, m.shear_i, -m.moment_i, 0.0, 0.0, 0.0]
         samples = sample_at(f_local, loads, xs)
         st = tuple(Station(x=x, axial=n, shear=v, moment=mo) for x, n, v, mo in samples)
         first, last = st[0], st[-1]
@@ -1227,24 +1369,26 @@ def _refine_result(
                 local_displacements=m.local_displacements,
                 node_forces=m.node_forces,
                 stations=st,
+                loads=loads,
             )
         )
     members_t = tuple(members)
-    max_moment = max((abs(s.moment) for m in members_t for s in m.stations), default=0.0)
-    max_shear = max((abs(s.shear) for m in members_t for s in m.stations), default=0.0)
-    max_axial = max((abs(s.axial) for m in members_t for s in m.stations), default=0.0)
+    summary = _summary(result.load_case, result.nodes, members_t, result.model)
+    max_moment = max(abs(summary.moment.max.value), abs(summary.moment.min.value))
+    max_shear = max(abs(summary.shear.max.value), abs(summary.shear.min.value))
+    max_axial = max(abs(summary.axial.max.value), abs(summary.axial.min.value))
     return AnalysisResult(
         model=result.model,
         nodes=result.nodes,
         members=members_t,
         equilibrium=result.equilibrium,
-        max_displacement=result.max_displacement,
+        max_displacement=summary.displacement.value,
         max_rotation=result.max_rotation,
         max_moment=max_moment,
         max_shear=max_shear,
         max_axial=max_axial,
         inactive_dofs=result.inactive_dofs,
-        summary=_summary(result.load_case, result.nodes, members_t),
+        summary=summary,
         load_case=result.load_case,
         kind=result.kind,
         factors=result.factors,
@@ -1274,20 +1418,35 @@ def analyze(model: Model, stations: int = 33) -> AnalysisResult:
 def analyze_full(model: Model, stations: int = 33) -> FullAnalysis:
     """Solve every load case, every combination and build the envelope."""
     prep = _prepare(model, stations)
-    case_results: dict[str, AnalysisResult] = {}
-    cases: list[CaseResult] = []
     raw_cases = [(name, _solve_case(prep, name, stations)) for name in prep.case_names]
-    grid = _refine_grid(prep, [res for _, res in raw_cases])
-    for name, raw in raw_cases:
-        res = _refine_result(prep, raw, grid)
-        case_results[name] = res
-        cases.append(CaseResult(name=name, kind="case", factors=((name, 1.0),), result=res))
-    combinations: list[CaseResult] = []
+    raw_case_results = {name: res for name, res in raw_cases}
+    raw_combinations: list[CaseResult] = []
     for combo in model.combinations:
-        res = _combine_results(model, case_results, combo)
-        combinations.append(
+        res = _combine_results(model, raw_case_results, combo)
+        raw_combinations.append(
             CaseResult(name=combo.name, kind="combination", factors=combo.factors, result=res)
         )
+    grid = _refine_grid(
+        prep, [res for _, res in raw_cases] + [cr.result for cr in raw_combinations]
+    )
+    cases = [
+        CaseResult(
+            name=name,
+            kind="case",
+            factors=((name, 1.0),),
+            result=_refine_result(prep, raw, grid),
+        )
+        for name, raw in raw_cases
+    ]
+    combinations = [
+        CaseResult(
+            name=cr.name,
+            kind=cr.kind,
+            factors=cr.factors,
+            result=_refine_result(prep, cr.result, grid),
+        )
+        for cr in raw_combinations
+    ]
     sources = combinations if combinations else cases
     envelope = _envelope(sources)
     return FullAnalysis(

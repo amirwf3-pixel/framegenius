@@ -128,15 +128,20 @@ describe('load cases', () => {
 
   it('builds default combination templates and names', () => {
     expect(defaultCombinationsFor(['D', 'L', 'W', 'E']).map((c) => c.name)).toEqual([
-      '1.25D+1.6L',
-      '1.25D+1.6L+1.6W',
-      '1.25D+1.6L-1.6W',
+      '1.4D',
+      '1.2D+1.6L',
+      '1.2D+1.0L+1.6W',
+      '1.2D+1.0L-1.6W',
+      '1.2D+1.0L+1.0E',
+      '1.2D+1.0L-1.0E',
+      '0.9D+1.6W',
+      '0.9D-1.6W',
       '0.9D+1.0E',
       '0.9D-1.0E',
     ]);
-    expect(defaultCombinationsFor(['D', 'L']).map((c) => c.name)).toEqual(['1.25D+1.6L']);
-    expect(defaultCombinationsFor(['D']).map((c) => c.name)).toEqual(['1.25D']);
-    expect(combinationName([['D', 1.25], ['L', 1.6], ['W', -1.6]])).toBe('1.25D+1.6L-1.6W');
+    expect(defaultCombinationsFor(['D', 'L']).map((c) => c.name)).toEqual(['1.4D', '1.2D+1.6L']);
+    expect(defaultCombinationsFor(['D']).map((c) => c.name)).toEqual(['1.4D']);
+    expect(combinationName([['D', 1.2], ['L', 1.0], ['W', -1.6]])).toBe('1.2D+1.0L-1.6W');
     expect(combinationName([['D', 0.9], ['E', -1]])).toBe('0.9D-1.0E');
     expect(combinationName([['D', 2]])).toBe('2.0D');
   });
@@ -258,14 +263,20 @@ describe('combinations and envelope', () => {
     expect(s.moment.min.element).toBe(2);
     expect(s.moment.min.x).toBeCloseTo(6, 6);
     expect(s.moment.min.case).toBe('1.25D+1.6W');
-    expect(s.shear.max.value).toBeCloseTo(83.5333333, 2);
-    expect(s.shear.min.value).toBeCloseTo(-66.4666667, 2);
+    expect(s.shear.max.value).toBeCloseTo(66.4666667, 2);
+    expect(s.shear.max.element).toBe(2);
+    expect(s.shear.max.x).toBeCloseTo(0, 6);
+    expect(s.shear.min.value).toBeCloseTo(-83.5333333, 2);
+    expect(s.shear.min.element).toBe(2);
+    expect(s.shear.min.x).toBeCloseTo(6, 6);
     expect(s.axial.max.value).toBeCloseTo(-5.1875, 2);
     expect(s.axial.max.case).toBe('0.9D-1.0W');
     expect(s.axial.min.value).toBeCloseTo(-83.5333333, 2);
     expect(s.axial.min.case).toBe('1.25D+1.6W');
     expect(s.displacement.case).toBe('1.25D+1.6W');
-    expect(s.displacement.node).toBe(2);
+    expect(s.displacement.element).toBe(2);
+    expect(s.displacement.x).toBeCloseTo(2.775389, 3);
+    expect(s.displacement.node).toBeNull();
     const combos = full.combinations.map((cr) => cr.result);
     env.members.forEach((em, mIdx) => {
       expect(em.stations).toHaveLength(combos[0].members[mIdx].stations.length);

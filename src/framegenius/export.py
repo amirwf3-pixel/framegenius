@@ -7,7 +7,7 @@ import io
 import math
 from typing import Any, Iterable, Sequence
 
-from .element import shape_functions
+from .element import particular_displacements, shape_functions
 from .model import DistributedLoad, Model, PointLoad, effective_load_cases
 from .solver import AnalysisResult, Envelope, FullAnalysis, MemberResult
 
@@ -677,6 +677,11 @@ def model_dxf(
                     n1, n2, n3, n4, n5, n6 = shape_functions(xi)
                     u = n1 * u_i + n4 * u_j
                     v = n2 * v_i + n3 * L * t_i + n5 * v_j + n6 * L * t_j
+                    u_p, v_p = particular_displacements(
+                        m.loads, L, el_def.E, el_def.A, el_def.I, xi * L
+                    )
+                    u += u_p
+                    v += v_p
                 wx = a.x + xi * (c.x - a.x) + deform_scale * (ex * u - ey * v)
                 wy = a.y + xi * (c.y - a.y) + deform_scale * (ey * u + ex * v)
                 pts_def.append((wx, wy))

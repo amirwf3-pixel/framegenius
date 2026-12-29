@@ -44,15 +44,15 @@ export const IconMember = (p: IconProps) => (
 
 export const IconUndo = (p: IconProps) => (
   <Base {...p}>
-    <path d="M9 7L4 12l5 5" />
-    <path d="M4 12h10a5 5 0 010 10h-2" />
+    <path d="M15 7l5 5-5 5" />
+    <path d="M20 12H10a5 5 0 000 10h2" />
   </Base>
 );
 
 export const IconRedo = (p: IconProps) => (
   <Base {...p}>
-    <path d="M15 7l5 5-5 5" />
-    <path d="M20 12H10a5 5 0 000 10h2" />
+    <path d="M9 7L4 12l5 5" />
+    <path d="M4 12h10a5 5 0 010 10h-2" />
   </Base>
 );
 

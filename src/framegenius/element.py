@@ -14,7 +14,9 @@ internal forces follow from exact equilibrium of the segment ``[0, x]``.
 from __future__ import annotations
 
 import math
+from bisect import bisect_right
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Sequence
 
 from .linalg import solve_linear
@@ -314,8 +316,8 @@ def internal_forces_from_loads(f_local: Vector, loads: LocalLoads, x: float) -> 
     """Internal axial, shear and bending moment at station ``x`` from end ``i``.
 
     ``f_local`` holds the end forces applied by the nodes onto the member
-    (local axes).  Returns ``(N, V, M)`` with tension positive and sagging
-    moment positive.
+    (local axes).  Returns ``(N, V, M)`` with tension positive, sagging
+    moment positive and shear positive such that ``dM/dx = V``.
     """
     n_i, v_i, m_i = f_local[0], f_local[1], f_local[2]
     px = 0.0
@@ -332,9 +334,183 @@ def internal_forces_from_loads(f_local: Vector, loads: LocalLoads, x: float) -> 
             qy += pf.py
             r += pf.py * (x - pf.a)
     axial = -(n_i + px)
-    shear = -(v_i + qy)
+    shear = v_i + qy
     moment = -m_i + v_i * x + r
     return axial, shear, moment
+
+
+def _poly_interp(xs: Sequence[float], ys: Sequence[float]) -> list[float]:
+    """Monomial coefficients of the polynomial through ``(xs[i], ys[i])``."""
+    n = len(xs)
+    coeffs = [0.0] * n
+    for i in range(n):
+        basis = [1.0]
+        denom = 1.0
+        for j in range(n):
+            if j == i:
+                continue
+            denom *= xs[i] - xs[j]
+            nxt = [0.0] * (len(basis) + 1)
+            for k, c in enumerate(basis):
+                nxt[k] -= xs[j] * c
+                nxt[k + 1] += c
+            basis = nxt
+        scale = ys[i] / denom
+        for k, c in enumerate(basis):
+            coeffs[k] += scale * c
+    return coeffs
+
+
+@dataclass(frozen=True)
+class ParticularSolution:
+    """Piecewise-polynomial particular solution for member loads.
+
+    On each interval between load breakpoints, ``N_p`` is at most quadratic and
+    ``M_p`` at most cubic in the local coordinate ``s = x - x0``.  The axial and
+    transverse displacements are their exact integrals:
+    ``u_p(x) = ∫₀ˣ N_p/(EA) dt`` and ``v_p(x) = ∫₀ˣ (x−t) M_p/(EI) dt``.
+    """
+
+    L: float
+    E: float
+    A: float
+    I: float
+    breaks: tuple[float, ...]
+    intervals: tuple[
+        tuple[
+            float,
+            float,
+            tuple[float, float, float],
+            tuple[float, float, float, float],
+            float,
+            float,
+            float,
+        ],
+        ...,
+    ]
+
+    def evaluate(self, x: float) -> tuple[float, float]:
+        if x <= 0.0 or not self.intervals:
+            return 0.0, 0.0
+        if x > self.L:
+            x = self.L
+        idx = bisect_right(self.breaks, x) - 1
+        if idx < 0:
+            idx = 0
+        elif idx >= len(self.intervals):
+            idx = len(self.intervals) - 1
+        x0, _x1, nc, mc, u0, a0, b0 = self.intervals[idx]
+        s = x - x0
+        s2 = s * s
+        s3 = s2 * s
+        s4 = s3 * s
+        s5 = s4 * s
+        n0, n1, n2 = nc
+        m0, m1, m2, m3 = mc
+        int_n = n0 * s + n1 * s2 / 2.0 + n2 * s3 / 3.0
+        int_m = m0 * s + m1 * s2 / 2.0 + m2 * s3 / 3.0 + m3 * s4 / 4.0
+        int_tm = m0 * s2 / 2.0 + m1 * s3 / 3.0 + m2 * s4 / 4.0 + m3 * s5 / 5.0
+        u = u0 + int_n / (self.E * self.A)
+        a = a0 + int_m
+        b = b0 + x0 * int_m + int_tm
+        v = (x * a - b) / (self.E * self.I)
+        return u, v
+
+
+def _build_particular_solution(
+    loads: LocalLoads,
+    L: float,
+    E: float,
+    A: float,
+    I: float,
+    f_fixed: Vector | None,
+) -> ParticularSolution:
+    if not loads.distributed and not loads.points:
+        return ParticularSolution(L, E, A, I, (0.0, L), ())
+    if f_fixed is None:
+        f_fixed = fixed_end_forces_from_loads(loads, L)
+    pts = {0.0, L}
+    for tr in loads.distributed:
+        if 0.0 < tr.a < L:
+            pts.add(tr.a)
+        if 0.0 < tr.b < L:
+            pts.add(tr.b)
+    for pf in loads.points:
+        if 0.0 < pf.a < L:
+            pts.add(pf.a)
+    raw = sorted(pts)
+    tol = 1e-12 * max(L, 1.0)
+    breaks = [raw[0]]
+    for x in raw[1:]:
+        if x - breaks[-1] > tol:
+            breaks.append(x)
+    intervals: list[
+        tuple[
+            float,
+            float,
+            tuple[float, float, float],
+            tuple[float, float, float, float],
+            float,
+            float,
+            float,
+        ]
+    ] = []
+    u0 = a0 = b0 = 0.0
+    for x0, x1 in zip(breaks, breaks[1:]):
+        h = x1 - x0
+        s_n = (0.25 * h, 0.5 * h, 0.75 * h)
+        n_vals = [internal_forces_from_loads(f_fixed, loads, x0 + s)[0] for s in s_n]
+        nc = _poly_interp(s_n, n_vals)
+        s_m = (0.2 * h, 0.4 * h, 0.6 * h, 0.8 * h)
+        m_vals = [internal_forces_from_loads(f_fixed, loads, x0 + s)[2] for s in s_m]
+        mc = _poly_interp(s_m, m_vals)
+        intervals.append(
+            (x0, x1, (nc[0], nc[1], nc[2]), (mc[0], mc[1], mc[2], mc[3]), u0, a0, b0)
+        )
+        n0, n1, n2 = nc
+        m0, m1, m2, m3 = mc
+        h2 = h * h
+        h3 = h2 * h
+        h4 = h3 * h
+        h5 = h4 * h
+        int_n = n0 * h + n1 * h2 / 2.0 + n2 * h3 / 3.0
+        int_m = m0 * h + m1 * h2 / 2.0 + m2 * h3 / 3.0 + m3 * h4 / 4.0
+        int_tm = m0 * h2 / 2.0 + m1 * h3 / 3.0 + m2 * h4 / 4.0 + m3 * h5 / 5.0
+        u0 += int_n / (E * A)
+        a0 += int_m
+        b0 += x0 * int_m + int_tm
+    return ParticularSolution(L, E, A, I, tuple(breaks), tuple(intervals))
+
+
+@lru_cache(maxsize=4096)
+def particular_solution(
+    loads: LocalLoads, L: float, E: float, A: float, I: float
+) -> ParticularSolution:
+    """Cached particular solution for a member load pattern."""
+    return _build_particular_solution(loads, L, E, A, I, None)
+
+
+def particular_displacements(
+    loads: LocalLoads,
+    L: float,
+    E: float,
+    A: float,
+    I: float,
+    x: float,
+    f_fixed: Vector | None = None,
+) -> tuple[float, float]:
+    """Axial and transverse displacement at ``x`` caused by member loads.
+
+    The member is fixed at both ends (zero end displacements and rotations);
+    the particular solution follows from ``u'' = N/(EA)`` and ``v'' = M/(EI)``
+    with the fixed-end internal forces.  The piecewise-polynomial solution is
+    built once per load pattern and evaluated in O(1) at any ``x``.
+    """
+    if x <= 0.0 or (not loads.distributed and not loads.points):
+        return 0.0, 0.0
+    if f_fixed is None:
+        return particular_solution(loads, L, E, A, I).evaluate(x)
+    return _build_particular_solution(loads, L, E, A, I, f_fixed).evaluate(x)
 
 
 def internal_forces(

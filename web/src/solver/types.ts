@@ -1,3 +1,5 @@
+import type { LocalLoads } from './stiffness';
+
 export type MemberType = 'frame' | 'truss';
 export type LoadAxes = 'global' | 'local';
 
@@ -133,6 +135,7 @@ export interface MemberResult {
   localDisplacements: number[];
   nodeForces: number[];
   stations: Station[];
+  loads: LocalLoads;
 }
 
 export interface Equilibrium {
@@ -272,6 +275,10 @@ export interface TraceMember {
   momentJ: number;
   fLocal: number[];
   fGlobal: number[];
+  kLocal: number[][];
+  transform: number[][];
+  fFixed: number[];
+  dLocal: number[];
 }
 
 export interface Trace {

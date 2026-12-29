@@ -7,14 +7,39 @@ export interface Example {
   model: FModel;
 }
 
-const CONC = { E: 30e6, A: 0.09, I: 0.0054 };
+const CONCRETE_E = 4.7 * Math.sqrt(30) * 1e6;
+const CONC = {
+  E: CONCRETE_E,
+  A: 0.18,
+  I: 0.0054,
+  material: { preset: 'concrete' as const, fc: 30 },
+  section: { preset: 'rect' as const, b: 300, h: 600 },
+};
+const CONC_COLUMN = {
+  ...CONC,
+  A: 0.16,
+  I: 0.002133,
+  section: { preset: 'rect' as const, b: 400, h: 400 },
+};
+const CONC_BEAM = {
+  ...CONC,
+  A: 0.15,
+  I: 0.003125,
+  section: { preset: 'rect' as const, b: 300, h: 500 },
+};
 const STEEL = { E: 200e6, A: 0.01, I: 0.0002 };
 
 const frame = (
   id: number,
   i: number,
   j: number,
-  props: { E: number; A: number; I: number } = CONC,
+  props: {
+    E: number;
+    A: number;
+    I: number;
+    material?: { preset: 'steel' | 'concrete' | 'custom'; fc?: number };
+    section?: { preset: 'rect' | 'steel' | 'custom'; b?: number; h?: number; profile?: string };
+  } = CONC,
   hinges: { i?: boolean; j?: boolean } = {},
 ) => ({
   id,
@@ -26,6 +51,8 @@ const frame = (
   I: props.I,
   hinge_i: Boolean(hinges.i),
   hinge_j: Boolean(hinges.j),
+  ...(props.material ? { material: props.material } : {}),
+  ...(props.section ? { section: props.section } : {}),
 });
 
 const truss = (id: number, i: number, j: number) => ({
@@ -41,8 +68,8 @@ const truss = (id: number, i: number, j: number) => ({
 });
 
 const portal: FModel = {
-  name: 'قاب پرتال یک‌دهانه با ستون‌های مهارشده',
-  description: 'قاب همگن بتنی با بار گستردهٔ ۲۰ kN/m روی تیر و نیروی جانبی ۳۰ kN در تراز سقف.',
+  name: 'قاب یک‌دهانه با پایه‌های گیردار',
+  description: 'قاب همگن بتنی با پایه‌های گیردار، بار گستردهٔ ۲۰ kN/m روی تیر و نیروی جانبی ۳۰ kN در تراز سقف.',
   nodes: [
     { id: 1, x: 0, y: 0 },
     { id: 2, x: 0, y: 4 },
@@ -111,7 +138,7 @@ const warren: FModel = {
     truss(7, 5, 3),
   ],
   supports: [
-    { node: 1, ux: true, uy: true, rz: true },
+    { node: 1, ux: true, uy: true, rz: false },
     { node: 3, ux: false, uy: true, rz: true },
   ],
   nodal_loads: [
@@ -153,12 +180,12 @@ const twoStory: FModel = {
     { id: 6, x: 6, y: 7 },
   ],
   elements: [
-    frame(1, 1, 2, { E: 30e6, A: 0.16, I: 0.002133 }),
-    frame(2, 2, 3, { E: 30e6, A: 0.16, I: 0.002133 }),
-    frame(3, 4, 5, { E: 30e6, A: 0.16, I: 0.002133 }),
-    frame(4, 5, 6, { E: 30e6, A: 0.16, I: 0.002133 }),
-    frame(5, 2, 5, { E: 30e6, A: 0.15, I: 0.003125 }),
-    frame(6, 3, 6, { E: 30e6, A: 0.15, I: 0.003125 }),
+    frame(1, 1, 2, CONC_COLUMN),
+    frame(2, 2, 3, CONC_COLUMN),
+    frame(3, 4, 5, CONC_COLUMN),
+    frame(4, 5, 6, CONC_COLUMN),
+    frame(5, 2, 5, CONC_BEAM),
+    frame(6, 3, 6, CONC_BEAM),
   ],
   supports: [
     { node: 1, ux: true, uy: true, rz: true },
@@ -224,7 +251,7 @@ const steelFrame = (id: number, i: number, j: number, profile: string, A: number
 
 const frameCombinations: FModel = {
   name: 'قاب پرتال فولادی با حالت‌ها و ترکیب‌های بار',
-  description: 'قاب فولادی IPE 300 با حالت‌های بار مرده D، زنده L، باد W و زلزله E و پنج ترکیب بار؛ نتایج هر ترکیب و پوش max/min روی اعضا.',
+  description: 'قاب فولادی IPE 300 با حالت‌های بار مرده D، زنده L، باد W و زلزله E و ده ترکیب بار بسط‌یافته برای D/L/W/E بر پایهٔ مبحث نهم (ویرایش پنجم، جدول ۹-۷-۱)؛ نتایج هر ترکیب و پوش max/min روی اعضا.',
   load_cases: [
     { name: 'D', title: 'بار مرده' },
     { name: 'L', title: 'بار زنده' },
@@ -232,11 +259,16 @@ const frameCombinations: FModel = {
     { name: 'E', title: 'زلزله' },
   ],
   combinations: [
-    { name: '1.25D+1.6L', factors: { D: 1.25, L: 1.6 } },
-    { name: '1.25D+1.6L+1.6W', factors: { D: 1.25, L: 1.6, W: 1.6 } },
-    { name: '1.25D+1.6L-1.6W', factors: { D: 1.25, L: 1.6, W: -1.6 } },
-    { name: '0.9D+1.0E', factors: { D: 0.9, E: 1 } },
-    { name: '0.9D-1.0E', factors: { D: 0.9, E: -1 } },
+    { name: '1.4D', factors: { D: 1.4 } },
+    { name: '1.2D+1.6L', factors: { D: 1.2, L: 1.6 } },
+    { name: '1.2D+1.0L+1.6W', factors: { D: 1.2, L: 1.0, W: 1.6 } },
+    { name: '1.2D+1.0L-1.6W', factors: { D: 1.2, L: 1.0, W: -1.6 } },
+    { name: '1.2D+1.0L+1.0E', factors: { D: 1.2, L: 1.0, E: 1.0 } },
+    { name: '1.2D+1.0L-1.0E', factors: { D: 1.2, L: 1.0, E: -1.0 } },
+    { name: '0.9D+1.6W', factors: { D: 0.9, W: 1.6 } },
+    { name: '0.9D-1.6W', factors: { D: 0.9, W: -1.6 } },
+    { name: '0.9D+1.0E', factors: { D: 0.9, E: 1.0 } },
+    { name: '0.9D-1.0E', factors: { D: 0.9, E: -1.0 } },
   ],
   nodes: [
     { id: 1, x: 0, y: 0 },
@@ -277,7 +309,7 @@ const beamSettlement: FModel = {
       i: 1,
       j: 2,
       type: 'frame',
-      E: 25742960.203,
+      E: CONCRETE_E,
       A: 0.18,
       I: 0.0054,
       hinge_i: false,
@@ -315,7 +347,7 @@ const inclinedRoller: FModel = {
 };
 
 export const EXAMPLES: Example[] = [
-  { key: 'portal', name: 'قاب پرتال', summary: 'بار جانبی + گسترده', model: portal },
+  { key: 'portal', name: 'قاب یک‌دهانه', summary: 'پایه‌های گیردار + بار جانبی و گسترده', model: portal },
   { key: 'simple-beam', name: 'تیر ساده', summary: 'بار گستردهٔ یکنواخت', model: simpleBeam },
   { key: 'cantilever', name: 'تیر طره‌ای', summary: 'بار متمرکز در نوک', model: cantilever },
   { key: 'warren', name: 'خرپای وارن', summary: 'اعضای محوری', model: warren },

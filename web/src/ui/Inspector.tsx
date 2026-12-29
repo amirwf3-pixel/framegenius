@@ -66,11 +66,11 @@ function SelectionHeader({
         <div className="selection-sub">{subtitle}</div>
       </div>
       <div className="selection-actions">
-        <button type="button" className="ghost-btn" onClick={onDuplicate} title="تکرار (Ctrl+D)">
+        <button type="button" className="ghost-btn" onClick={onDuplicate} title="تکرار (Ctrl+D)" aria-label="تکرار انتخاب">
           <IconDuplicate size={15} />
           <span>تکرار</span>
         </button>
-        <button type="button" className="ghost-btn danger" onClick={onDelete} title="حذف (Delete)">
+        <button type="button" className="ghost-btn danger" onClick={onDelete} title="حذف (Delete)" aria-label="حذف انتخاب">
           <IconTrash size={15} />
           <span>حذف</span>
         </button>
@@ -155,6 +155,8 @@ function NodeInspector({
               key={preset.key}
               type="button"
               className={`preset-btn ${presetActive(preset) ? 'is-active' : ''}`}
+              title={`تکیه‌گاه ${preset.label}`}
+              aria-pressed={presetActive(preset)}
               onClick={() => {
                 if (preset.key === 'inclined') {
                   patchSupport({ ux: false, uy: true, rz: false, angle: angle === 0 ? 30 : angle });
@@ -261,6 +263,7 @@ function NodeInspector({
                 <div key={idx} className="load-card">
                   <div className="load-card-head">
                     <SelectField
+                      ariaLabel="حالت بار گرهی"
                       value={load.load_case ?? 'D'}
                       options={cases.map((lc) => ({ value: lc.name, label: lc.title ? `${lc.name} · ${lc.title}` : lc.name }))}
                       onChange={(v) => onModelChange(updateNodalLoad(model, idx, { load_case: v }), true)}
@@ -345,7 +348,7 @@ function ElementInspector({
   const sectionPreset: FSection['preset'] = el.section?.preset ?? 'custom';
   const fc = el.material?.fc ?? 30;
   const rectB = el.section?.b ?? 300;
-  const rectH = el.section?.h ?? 500;
+  const rectH = el.section?.h ?? 600;
   const profile = el.section?.profile && PROFILE_BY_NAME[el.section.profile] ? el.section.profile : STEEL_PROFILES[0].name;
 
   return (
@@ -421,28 +424,36 @@ function ElementInspector({
           }}
         />
         {sectionPreset === 'rect' ? (
-          <div className="grid-2">
-            <NumField
-              label="عرض b"
-              unit="mm"
-              value={rectB}
-              precision={0}
-              min={50}
-              max={5000}
-              hint={`محدوده ${limitText('rect_mm')}`}
-              onChange={(v) => onModelChange(withSection(model, elementId, { preset: 'rect', b: v, h: rectH }), true)}
-            />
-            <NumField
-              label="ارتفاع h"
-              unit="mm"
-              value={rectH}
-              precision={0}
-              min={50}
-              max={5000}
-              hint={`محدوده ${limitText('rect_mm')}`}
-              onChange={(v) => onModelChange(withSection(model, elementId, { preset: 'rect', b: rectB, h: v }), true)}
-            />
-          </div>
+          <>
+            <div className="grid-2">
+              <NumField
+                label="عرض b"
+                unit="mm"
+                value={rectB}
+                precision={0}
+                min={50}
+                max={5000}
+                hint={`محدوده ${limitText('rect_mm')}`}
+                onChange={(v) => onModelChange(withSection(model, elementId, { preset: 'rect', b: v, h: rectH }), true)}
+              />
+              <NumField
+                label="ارتفاع h"
+                unit="mm"
+                value={rectH}
+                precision={0}
+                min={50}
+                max={5000}
+                hint={`محدوده ${limitText('rect_mm')}`}
+                onChange={(v) => onModelChange(withSection(model, elementId, { preset: 'rect', b: rectB, h: v }), true)}
+              />
+            </div>
+            <div className="readout">
+              <span className="readout-label">مقادیر محاسبه‌شده</span>
+              <span className="readout-value" dir="ltr">
+                A = {fmt(el.A / CM2_TO_M2, 0)} cm² · I = {fmt(el.I / CM4_TO_M4, 0)} cm⁴
+              </span>
+            </div>
+          </>
         ) : sectionPreset === 'steel' ? (
           <SelectField
             label="پروفیل IPE / HEA (EN 10365)"
@@ -621,20 +632,6 @@ export function Inspector({
           روی یک گره یا عضو کلیک کنید تا مشخصاتش را ویرایش کنید. با ابزار «گره» روی شبکه کلیک کنید و با ابزار «عضو»
           دو گره را به هم وصل کنید. برای جابه‌جایی گره، آن را بکشید؛ برای جابه‌جایی صفحه، پس‌زمینه را بکشید.
         </p>
-        <div className="stat-row">
-          <span>
-            <strong>{fmtInt(model.nodes.length)}</strong> گره
-          </span>
-          <span>
-            <strong>{fmtInt(model.elements.length)}</strong> عضو
-          </span>
-          <span>
-            <strong>{fmtInt(model.supports.length)}</strong> تکیه‌گاه
-          </span>
-          <span>
-            <strong>{fmtInt(model.nodal_loads.length + model.distributed_loads.length + (model.point_loads?.length ?? 0))}</strong> بار
-          </span>
-        </div>
       </div>
       <DefaultsInspector defaults={defaults} onDefaultsChange={onDefaultsChange} />
     </>

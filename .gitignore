@@ -23,3 +23,6 @@ web/playwright-report/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local root reports (not part of the repository)
+/reports/

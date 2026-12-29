@@ -39,66 +39,120 @@
       "i": 1,
       "j": 2,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.16,
       "I": 0.002133,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 400,
+        "h": 400
+      }
     },
     {
       "id": 2,
       "i": 2,
       "j": 3,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.16,
       "I": 0.002133,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 400,
+        "h": 400
+      }
     },
     {
       "id": 3,
       "i": 4,
       "j": 5,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.16,
       "I": 0.002133,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 400,
+        "h": 400
+      }
     },
     {
       "id": 4,
       "i": 5,
       "j": 6,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.16,
       "I": 0.002133,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 400,
+        "h": 400
+      }
     },
     {
       "id": 5,
       "i": 2,
       "j": 5,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.15,
       "I": 0.003125,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 300,
+        "h": 500
+      }
     },
     {
       "id": 6,
       "i": 3,
       "j": 6,
       "type": "frame",
-      "E": 30000000,
+      "E": 25742960.202742808,
       "A": 0.15,
       "I": 0.003125,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 300,
+        "h": 500
+      }
     }
   ],
   "supports": [

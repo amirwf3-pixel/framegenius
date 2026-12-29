@@ -112,7 +112,7 @@
       "node": 1,
       "ux": true,
       "uy": true,
-      "rz": true
+      "rz": false
     },
     {
       "node": 3,

@@ -281,13 +281,13 @@
       "moment_min_element": 2,
       "moment_min_x": 6.0,
       "moment_min_case": "1.25D+1.6W",
-      "shear_max": 83.53333333333333,
+      "shear_max": 66.46666666666667,
       "shear_max_element": 2,
-      "shear_max_x": 6.0,
+      "shear_max_x": 0.0,
       "shear_max_case": "1.25D+1.6W",
-      "shear_min": -66.46666666666667,
+      "shear_min": -83.53333333333333,
       "shear_min_element": 2,
-      "shear_min_x": 0.0,
+      "shear_min_x": 6.0,
       "shear_min_case": "1.25D+1.6W",
       "axial_max": -5.1875,
       "axial_max_element": 2,
@@ -297,9 +297,10 @@
       "axial_min_element": 3,
       "axial_min_x": 0.0,
       "axial_min_case": "1.25D+1.6W",
-      "disp_max": 0.00084286163263672,
-      "disp_max_node": 2,
-      "disp_max_case": "1.25D+1.6W"
+      "disp_max": 0.001347136868267679,
+      "disp_max_case": "1.25D+1.6W",
+      "disp_max_element": 2,
+      "disp_max_x": 2.7753890233319156
     }
   }
 }

@@ -1,5 +1,5 @@
 import { effectiveLoadCases, loadCaseOf } from './analyze';
-import { shapeFunctions } from './stiffness';
+import { particularDisplacements, shapeFunctions } from './stiffness';
 import type {
   AnalysisResult,
   Envelope,
@@ -706,6 +706,9 @@ export function modelDxf(model: FModel, options: DxfOptions = {}): string {
           const [n1, n2, n3, n4, n5, n6] = shapeFunctions(xi);
           u = n1 * uI + n4 * uJ;
           v = n2 * vI + n3 * L * tI + n5 * vJ + n6 * L * tJ;
+          const [uP, vP] = particularDisplacements(m.loads, L, elDef.E, elDef.A, elDef.I, xi * L);
+          u += uP;
+          v += vP;
         }
         const wx = a.x + xi * (c.x - a.x) + deformScale * (ex * u - ey * v);
         const wy = a.y + xi * (c.y - a.y) + deformScale * (ey * u + ex * v);

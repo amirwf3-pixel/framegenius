@@ -21,6 +21,7 @@ import {
 } from '../model/modelUtils';
 import { effectiveLoadCases } from '../solver/analyze';
 import type { FDistributedLoad, FModel, FPointLoad } from '../solver/types';
+import { CombinationName } from './CombinationName';
 import { NumField, Segmented, SelectField } from './fields';
 import { IconPlus, IconTrash } from './Icons';
 
@@ -118,7 +119,7 @@ export function LoadsPanel({
 
   const addCombo = () => {
     const factors: Record<string, number> = {};
-    if (caseNames[0]) factors[caseNames[0]] = 1.25;
+    if (caseNames[0]) factors[caseNames[0]] = caseNames.length === 1 ? 1.4 : 1.2;
     if (caseNames[1]) factors[caseNames[1]] = 1.6;
     onModelChange(addCombination(model, factors), true);
   };
@@ -168,13 +169,11 @@ export function LoadsPanel({
                   type="button"
                   className="case-pick"
                   aria-pressed={active}
-                  title="انتخاب حالت فعال برای افزودن بار"
+                  aria-label={`انتخاب حالت ${lc.name} برای افزودن بار`}
+                  title={`انتخاب حالت ${lc.name} برای افزودن بار`}
                   onClick={() => onActiveCaseChange(lc.name)}
                 >
                   <span className="case-dot" />
-                  <span className="case-name" dir="ltr">
-                    {lc.name}
-                  </span>
                 </button>
                 <div className="case-fields">
                   <CommitTextField
@@ -195,7 +194,7 @@ export function LoadsPanel({
                   />
                 </div>
                 <span className="case-count" title="تعداد بارها">
-                  {fmtInt(loadCount(lc.name))}
+                  {fmtInt(loadCount(lc.name))} بار
                 </span>
                 <button
                   type="button"
@@ -255,17 +254,15 @@ export function LoadsPanel({
         </div>
         {(model.combinations ?? []).length === 0 ? (
           <p className="note">
-            ترکیبی تعریف نشده است؛ پوش نتایج روی حالت‌های بار ساخته می‌شود. با دکمهٔ «ترکیب‌های پیش‌فرض» قالب‌های
-            ۱٫۲۵D+۱٫۶L و ۰٫۹D±۱٫۰E اضافه می‌شوند.
+            ترکیبی تعریف نشده است؛ پوش نتایج روی حالت‌های بار ساخته می‌شود. با دکمهٔ «ترکیب‌های پیش‌فرض» ده قالب بسط‌یافته برای
+            حالت‌های D/L/W/E بر پایهٔ مبحث نهم (ویرایش پنجم، جدول ۹-۷-۱) مانند ۱٫۴D، ۱٫۲D+۱٫۶L و ۱٫۲D+۱٫۰L±۱٫۶W اضافه می‌شوند.
           </p>
         ) : (
           <div className="combo-list">
             {(model.combinations ?? []).map((combo, idx) => (
               <div key={`${combo.name}-${idx}`} className="combo-card">
                 <div className="combo-head">
-                  <span className="combo-name" dir="ltr">
-                    {combo.name}
-                  </span>
+                  <CombinationName name={combo.name} className="combo-name" />
                   <button
                     type="button"
                     className="icon-btn danger"
@@ -305,6 +302,9 @@ export function LoadsPanel({
             <span>ترکیب‌های پیش‌فرض</span>
           </button>
         </div>
+        <p className="note combo-note">
+          ساده‌شدهٔ جدول ۹-۷-۱ برای حالت‌های D، L، W و E؛ بارهای Lr، S و R پوشش داده نمی‌شوند.
+        </p>
       </section>
 
       <section className="group">
@@ -328,11 +328,13 @@ export function LoadsPanel({
               >
                 <div className="load-card-head">
                   <SelectField
+                    ariaLabel="گره بار گرهی"
                     value={String(load.node)}
                     options={nodeOptions}
                     onChange={(v) => onModelChange(updateNodalLoad(model, idx, { node: Number(v) }), true)}
                   />
                   <SelectField
+                    ariaLabel="حالت بار گرهی"
                     value={load.load_case ?? 'D'}
                     options={caseOptions}
                     onChange={(v) => onModelChange(updateNodalLoad(model, idx, { load_case: v }), true)}
@@ -386,11 +388,13 @@ export function LoadsPanel({
                 >
                   <div className="load-card-head">
                     <SelectField
+                      ariaLabel="عضو بار گسترده"
                       value={String(dl.element)}
                       options={frameOptions}
                       onChange={(v) => onModelChange(updateDistributedLoad(model, idx, { element: Number(v) }), true)}
                     />
                     <SelectField
+                      ariaLabel="حالت بار گسترده"
                       value={dl.load_case ?? 'D'}
                       options={caseOptions}
                       onChange={(v) => patchDist(idx, { load_case: v })}
@@ -438,6 +442,7 @@ export function LoadsPanel({
                   </div>
                   <div className="load-card-foot">
                     <Segmented
+                      ariaLabel="محورهای بار گسترده"
                       options={[
                         { value: 'global', label: 'محورهای سراسری' },
                         { value: 'local', label: 'محورهای محلی' },
@@ -453,8 +458,8 @@ export function LoadsPanel({
           </div>
         )}
         <p className="note">
-          برای بار ثقلی رو به پایین wy منفی است. اگر wx2 و wy2 برابر ابتدا باشند بار یکنواخت است؛ بازهٔ a تا b بار جزئی
-          می‌سازد.
+          برای بار ثقلی رو به پایین wy منفی است. اگر «مقدار انتها»ی wx و wy برابر ابتدا باشد بار یکنواخت است؛ بازهٔ a تا b
+          بار جزئی می‌سازد.
         </p>
       </section>
 
@@ -481,11 +486,13 @@ export function LoadsPanel({
                 >
                   <div className="load-card-head">
                     <SelectField
+                      ariaLabel="عضو بار متمرکز"
                       value={String(pl.element)}
                       options={frameOptions}
                       onChange={(v) => onModelChange(updatePointLoad(model, idx, { element: Number(v) }), true)}
                     />
                     <SelectField
+                      ariaLabel="حالت بار متمرکز"
                       value={pl.load_case ?? 'D'}
                       options={caseOptions}
                       onChange={(v) => patchPoint(idx, { load_case: v })}
@@ -519,6 +526,7 @@ export function LoadsPanel({
                   </div>
                   <div className="load-card-foot">
                     <Segmented
+                      ariaLabel="محورهای بار متمرکز"
                       options={[
                         { value: 'global', label: 'سراسری' },
                         { value: 'local', label: 'محلی' },

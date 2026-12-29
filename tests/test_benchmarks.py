@@ -111,6 +111,10 @@ def _check_envelope(env: Any, expect: dict[str, Any], tol: float) -> None:
         assert _close(disp.value, expect["disp_max"], tol), "disp_max"
     if "disp_max_node" in expect:
         assert disp.node == expect["disp_max_node"]
+    if "disp_max_element" in expect:
+        assert disp.element == expect["disp_max_element"]
+    if "disp_max_x" in expect:
+        assert disp.x is not None and _close(disp.x, expect["disp_max_x"], tol)
     if "disp_max_case" in expect:
         assert disp.case == expect["disp_max_case"]
 

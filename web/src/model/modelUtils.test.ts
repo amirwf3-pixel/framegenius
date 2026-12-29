@@ -166,16 +166,16 @@ describe('load cases and combinations', () => {
     expect(m.load_cases).toEqual([{ name: 'D' }, { name: 'L', title: 'بار زنده' }]);
     m = addNodalLoad(m, 2, 'L').model;
     m = updateNodalLoad(m, 0, { fy: -10 });
-    m = addCombination(m, { D: 1.25, L: 1.6 });
-    expect(m.combinations?.[0].name).toBe('1.25D+1.6L');
+    m = addCombination(m, { D: 1.2, L: 1.6 });
+    expect(m.combinations?.[0].name).toBe('1.2D+1.6L');
     m = updateLoadCase(m, 'L', { name: 'Q' });
     expect(m.load_cases?.map((lc) => lc.name)).toEqual(['D', 'Q']);
     expect(m.nodal_loads[0].load_case).toBe('Q');
-    expect(m.combinations?.[0].factors).toEqual({ D: 1.25, Q: 1.6 });
+    expect(m.combinations?.[0].factors).toEqual({ D: 1.2, Q: 1.6 });
     m = removeLoadCase(m, 'Q');
     expect(m.load_cases?.map((lc) => lc.name)).toEqual(['D']);
     expect(m.nodal_loads).toEqual([]);
-    expect(m.combinations?.[0].factors).toEqual({ D: 1.25 });
+    expect(m.combinations?.[0].factors).toEqual({ D: 1.2 });
   });
 
   it('refuses to remove the last load case', () => {
@@ -188,7 +188,14 @@ describe('load cases and combinations', () => {
     m = addLoadCase(m, 'L');
     m = addLoadCase(m, 'W');
     m = addDefaultCombinations(m);
-    expect(m.combinations?.map((c) => c.name)).toEqual(['1.25D+1.6L', '1.25D+1.6L+1.6W', '1.25D+1.6L-1.6W']);
+    expect(m.combinations?.map((c) => c.name)).toEqual([
+      '1.4D',
+      '1.2D+1.6L',
+      '1.2D+1.0L+1.6W',
+      '1.2D+1.0L-1.6W',
+      '0.9D+1.6W',
+      '0.9D-1.6W',
+    ]);
     expect(addDefaultCombinations(m)).toBe(m);
   });
 

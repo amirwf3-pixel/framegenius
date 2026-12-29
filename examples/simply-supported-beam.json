@@ -24,22 +24,40 @@
       "i": 1,
       "j": 2,
       "type": "frame",
-      "E": 30000000,
-      "A": 0.09,
+      "E": 25742960.202742808,
+      "A": 0.18,
       "I": 0.0054,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 300,
+        "h": 600
+      }
     },
     {
       "id": 2,
       "i": 2,
       "j": 3,
       "type": "frame",
-      "E": 30000000,
-      "A": 0.09,
+      "E": 25742960.202742808,
+      "A": 0.18,
       "I": 0.0054,
       "hinge_i": false,
-      "hinge_j": false
+      "hinge_j": false,
+      "material": {
+        "preset": "concrete",
+        "fc": 30
+      },
+      "section": {
+        "preset": "rect",
+        "b": 300,
+        "h": 600
+      }
     }
   ],
   "supports": [

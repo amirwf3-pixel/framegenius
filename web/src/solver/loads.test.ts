@@ -78,8 +78,8 @@ describe('member point loads', () => {
     expect(xs.some((x) => Math.abs(x - 2) < 1e-12)).toBe(true);
     const before = stations.reduce((best, s) => (Math.abs(s.x - (2 - 1e-6 * 6)) < Math.abs(best.x - (2 - 1e-6 * 6)) ? s : best));
     const at = stations.reduce((best, s) => (Math.abs(s.x - 2) < Math.abs(best.x - 2) ? s : best));
-    expect(before.shear).toBeCloseTo(-40 / 3, 8);
-    expect(at.shear).toBeCloseTo(20 / 3, 8);
+    expect(before.shear).toBeCloseTo(40 / 3, 8);
+    expect(at.shear).toBeCloseTo(-20 / 3, 8);
     expect(before.moment).toBeCloseTo(at.moment, 3);
     expect(at.moment).toBeCloseTo(80 / 3, 8);
   });

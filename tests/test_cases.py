@@ -146,14 +146,20 @@ def test_envelope_picks_max_min_with_governing_combination() -> None:
     assert s.moment.min.element == 2
     assert s.moment.min.x == pytest.approx(6.0)
     assert s.moment.min.case == "1.25D+1.6W"
-    assert s.shear.max.value == pytest.approx(83.5333333, rel=1e-3)
-    assert s.shear.min.value == pytest.approx(-66.4666667, rel=1e-3)
+    assert s.shear.max.value == pytest.approx(66.4666667, rel=1e-3)
+    assert s.shear.max.element == 2
+    assert s.shear.max.x == pytest.approx(0.0)
+    assert s.shear.min.value == pytest.approx(-83.5333333, rel=1e-3)
+    assert s.shear.min.element == 2
+    assert s.shear.min.x == pytest.approx(6.0)
     assert s.axial.max.value == pytest.approx(-5.1875, rel=1e-3)
     assert s.axial.max.case == "0.9D-1.0W"
     assert s.axial.min.value == pytest.approx(-83.5333333, rel=1e-3)
     assert s.axial.min.case == "1.25D+1.6W"
     assert s.displacement.case == "1.25D+1.6W"
-    assert s.displacement.node == 2
+    assert s.displacement.element == 2
+    assert s.displacement.x == pytest.approx(2.775389, rel=1e-3)
+    assert s.displacement.node is None
     # member envelope stations are aligned across combinations
     combos = [cr.result for cr in full.combinations]
     for em, m_idx in zip(env.members, range(len(env.members))):
@@ -241,17 +247,22 @@ def test_combination_with_unknown_case_raises() -> None:
 def test_default_combination_templates_and_names() -> None:
     all_cases = default_combinations_for(["D", "L", "W", "E"])
     assert [c.name for c in all_cases] == [
-        "1.25D+1.6L",
-        "1.25D+1.6L+1.6W",
-        "1.25D+1.6L-1.6W",
+        "1.4D",
+        "1.2D+1.6L",
+        "1.2D+1.0L+1.6W",
+        "1.2D+1.0L-1.6W",
+        "1.2D+1.0L+1.0E",
+        "1.2D+1.0L-1.0E",
+        "0.9D+1.6W",
+        "0.9D-1.6W",
         "0.9D+1.0E",
         "0.9D-1.0E",
     ]
     dl = default_combinations_for(["D", "L"])
-    assert [c.name for c in dl] == ["1.25D+1.6L"]
+    assert [c.name for c in dl] == ["1.4D", "1.2D+1.6L"]
     single = default_combinations_for(["D"])
-    assert [c.name for c in single] == ["1.25D"]
-    assert combination_name((("D", 1.25), ("L", 1.6), ("W", -1.6))) == "1.25D+1.6L-1.6W"
+    assert [c.name for c in single] == ["1.4D"]
+    assert combination_name((("D", 1.2), ("L", 1.0), ("W", -1.6))) == "1.2D+1.0L-1.6W"
     assert combination_name((("D", 0.9), ("E", -1.0))) == "0.9D-1.0E"
     assert combination_name((("D", 2.0),)) == "2.0D"
 

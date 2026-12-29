@@ -1,22 +1,19 @@
-import { useState } from 'react';
-import { fmt, fmtInt } from '../lib/format';
+import { Fragment, useState } from 'react';
+import { equilibriumDisplay, fmt, fmtInt, fmtTol, NUM_DECIMALS, resultTolerance, type ResultTolerance } from '../lib/format';
 import type { Selection } from '../model/modelUtils';
-import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
-import type { DiagramState, ViewSource } from './CanvasView';
-import { Toggle } from './fields';
+import type { AnalysisResult, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
+import type { ViewSource } from './CanvasView';
 import { IconAlert, IconCheck, IconEnvelope } from './Icons';
+import { CombinationName, SourceList } from './CombinationName';
 import { TracePanel } from './TracePanel';
 
 interface ResultsPanelProps {
   model: FModel;
   full: FullAnalysis | null;
   result: AnalysisResult | null;
-  envelope: Envelope | null;
   error: string | null;
   viewSource: string;
   sources: ViewSource[];
-  diagram: DiagramState;
-  onDiagramChange: (diagram: DiagramState) => void;
   onSelect: (selection: Selection) => void;
   selection: Selection;
   onViewSourceChange: (value: string) => void;
@@ -26,7 +23,7 @@ type SubTab = 'summary' | 'tables' | 'envelope' | 'trace';
 
 function locationText(e: Extreme): string {
   if (e.element !== null) {
-    return `عضو ${fmtInt(e.element)}${e.x !== null ? ` · x = ${fmt(e.x, 2)} m` : ''}`;
+    return `عضو ${fmtInt(e.element)}${e.x !== null ? ` · x = ${fmt(e.x, NUM_DECIMALS.coord)} m` : ''}`;
   }
   if (e.node !== null) return `گرهٔ ${fmtInt(e.node)}`;
   return '—';
@@ -39,21 +36,24 @@ function Kpi({
   tone,
   location,
   secondary,
+  tag,
 }: {
   label: string;
   value: string;
-  unit: string;
+  unit?: string;
   tone: string;
   location: string;
   secondary?: string;
+  tag?: string;
 }) {
   return (
     <div className="kpi" style={{ '--kpi-tone': tone } as React.CSSProperties}>
       <span className="kpi-label">{label}</span>
       <span className="kpi-value" dir="ltr">
         {value}
-        <small>{unit}</small>
+        {unit ? <small>{unit}</small> : null}
       </span>
+      {tag ? <span className="kpi-tag">{tag}</span> : null}
       <span className="kpi-loc">{location}</span>
       {secondary ? (
         <span className="kpi-sub" dir="ltr">
@@ -64,43 +64,52 @@ function Kpi({
   );
 }
 
-function SummaryKpis({ summary, isEnvelope }: { summary: Summary; isEnvelope: boolean }) {
+function criticalExtreme(range: Range): Extreme {
+  return Math.abs(range.min.value) > Math.abs(range.max.value) ? range.min : range.max;
+}
+
+function SummaryKpis({ summary, isEnvelope, tol, allTruss }: { summary: Summary; isEnvelope: boolean; tol: ResultTolerance; allTruss: boolean }) {
   const disp = summary.displacement;
-  const moment = summary.moment;
-  const shear = summary.shear;
-  const axial = summary.axial;
+  const moment = criticalExtreme(summary.moment);
+  const shear = criticalExtreme(summary.shear);
+  const axial = criticalExtreme(summary.axial);
+  const momentOther = moment === summary.moment.min ? summary.moment.max : summary.moment.min;
+  const shearOther = shear === summary.shear.min ? summary.shear.max : summary.shear.min;
+  const axialOther = axial === summary.axial.min ? summary.axial.max : summary.axial.min;
+  const axialTag = axial.value < 0 ? 'فشاری' : axial.value > 0 ? 'کششی' : 'صفر';
   return (
     <div className="kpi-grid">
       <Kpi
         label="بیشینهٔ تغییرمکان"
-        value={fmt(disp.value * 1000, 2)}
+        value={fmtTol(disp.value * 1000, NUM_DECIMALS.dispMm, tol.disp * 1000)}
         unit="mm"
         tone="var(--accent)"
         location={`${locationText(disp)}${isEnvelope ? ` · ${disp.case}` : ''}`}
       />
       <Kpi
         label="لنگر خمشی"
-        value={fmt(moment.max.value, 1)}
-        unit="kN·m"
+        value={allTruss ? '—' : fmtTol(moment.value, NUM_DECIMALS.moment, tol.moment)}
+        unit={allTruss ? undefined : 'kN·m'}
         tone="var(--moment)"
-        location={`${locationText(moment.max)}${isEnvelope ? ` · ${moment.max.case}` : ''}`}
-        secondary={`min: ${fmt(moment.min.value, 1)}`}
+        location={allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : `${locationText(moment)}${isEnvelope ? ` · ${moment.case}` : ''}`}
+        secondary={allTruss ? undefined : `${moment === summary.moment.min ? 'max' : 'min'}: ${fmtTol(momentOther.value, NUM_DECIMALS.moment, tol.moment)}`}
       />
       <Kpi
         label="نیروی برشی"
-        value={fmt(shear.max.value, 1)}
-        unit="kN"
+        value={allTruss ? '—' : fmtTol(shear.value, NUM_DECIMALS.force, tol.force)}
+        unit={allTruss ? undefined : 'kN'}
         tone="var(--shear)"
-        location={`${locationText(shear.max)}${isEnvelope ? ` · ${shear.max.case}` : ''}`}
-        secondary={`min: ${fmt(shear.min.value, 1)}`}
+        location={allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : `${locationText(shear)}${isEnvelope ? ` · ${shear.case}` : ''}`}
+        secondary={allTruss ? undefined : `${shear === summary.shear.min ? 'max' : 'min'}: ${fmtTol(shearOther.value, NUM_DECIMALS.force, tol.force)}`}
       />
       <Kpi
         label="نیروی محوری"
-        value={fmt(axial.max.value, 1)}
+        value={fmtTol(axial.value, NUM_DECIMALS.force, tol.force)}
         unit="kN"
         tone="var(--axial)"
-        location={`${locationText(axial.max)}${isEnvelope ? ` · ${axial.max.case}` : ''}`}
-        secondary={`min: ${fmt(axial.min.value, 1)}`}
+        location={`${locationText(axial)}${isEnvelope ? ` · ${axial.case}` : ''}`}
+        tag={axialTag}
+        secondary={`${axial === summary.axial.min ? 'max' : 'min'}: ${fmtTol(axialOther.value, NUM_DECIMALS.force, tol.force)}`}
       />
     </div>
   );
@@ -110,35 +119,25 @@ export function ResultsPanel({
   model,
   full,
   result,
-  envelope,
   error,
   viewSource,
   sources,
-  diagram,
-  onDiagramChange,
   onSelect,
   selection,
   onViewSourceChange,
 }: ResultsPanelProps) {
   const [subTab, setSubTab] = useState<SubTab>('summary');
 
-  if (error) {
-    return (
-      <div className="error-card" role="alert">
-        <div className="error-head">
-          <IconAlert size={18} />
-          <span>تحلیل انجام نشد</span>
-        </div>
-        <p>{error}</p>
-        <p className="note">تکیه‌گاه‌ها، اتصال اعضا و مقادیر مقطع را بررسی کنید.</p>
-      </div>
-    );
-  }
+  if (error) return null;
   if (!full) return null;
 
-  const isEnvelope = viewSource === 'envelope' && envelope !== null;
-  const activeSummary = isEnvelope ? envelope.summary : result?.summary ?? full.primary.summary;
+  const env = full.envelope;
+  const isEnvelope = viewSource === 'envelope';
+  const activeSummary = isEnvelope ? env.summary : result?.summary ?? full.primary.summary;
   const activeResult = isEnvelope ? null : result ?? full.primary;
+  const envScale = Math.max(1, ...full.results.map((cr) => cr.result.equilibrium.scale));
+  const envTol = resultTolerance(envScale);
+  const activeTol = resultTolerance(activeResult?.equilibrium.scale ?? envScale);
   const traceSource = isEnvelope
     ? (full.combinations[0]?.name ?? full.cases[0]?.name ?? 'D')
     : result?.loadCase ?? full.primary.loadCase;
@@ -146,6 +145,7 @@ export function ResultsPanel({
   const reactions = activeResult
     ? activeResult.nodes.filter((n) => n.restrained[0] || n.restrained[1] || n.restrained[2])
     : [];
+  const equilibrium = activeResult ? equilibriumDisplay(activeResult.equilibrium) : null;
 
   return (
     <>
@@ -173,38 +173,35 @@ export function ResultsPanel({
               </span>
               <div>
                 <div className="status-title">نمای پوش (حداکثر و حداقل)</div>
-                <div className="status-sub">روی {fmtInt(envelope.sources.length)} منبع: {envelope.sources.join('، ')}</div>
+                <div className="status-sub">
+                  روی {fmtInt(env.sources.length)} منبع: <SourceList names={env.sources} />
+                </div>
               </div>
             </div>
-          ) : activeResult ? (
-            <div className={`status-banner ${activeResult.equilibrium.ok ? 'is-ok' : 'is-warn'}`}>
-              <span className="status-icon">{activeResult.equilibrium.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
+          ) : activeResult && equilibrium ? (
+            <div
+              className={`status-banner ${equilibrium.ok ? 'is-ok' : 'is-warn'}`}
+              data-equilibrium-ok={equilibrium.ok ? 'true' : 'false'}
+            >
+              <span className="status-icon">{equilibrium.ok ? <IconCheck size={15} /> : <IconAlert size={15} />}</span>
               <div>
                 <div className="status-title">
-                  {activeResult.equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'عدم تعادل در نیروهای خارجی'}
+                  {equilibrium.ok ? 'تعادل کلی سازه برقرار است' : 'هشدار: عدم تعادل در نیروهای خارجی'}
                 </div>
                 <div className="status-sub" dir="ltr">
-                  ΣFx = {fmt(activeResult.equilibrium.sumFx, 6)} · ΣFy = {fmt(activeResult.equilibrium.sumFy, 6)} · ΣM ={' '}
-                  {fmt(activeResult.equilibrium.sumMz, 6)}
+                  ΣFx = {equilibrium.sumFx} · ΣFy = {equilibrium.sumFy} · ΣM = {equilibrium.sumMz}
+                  {equilibrium.ok ? null : ` · پسماند = ${equilibrium.residual}`}
                 </div>
               </div>
             </div>
           ) : null}
 
-          <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} />
-
-          <section className="group">
-            <div className="group-head">
-              <h3>نمایش روی صفحه</h3>
-            </div>
-            <div className="chip-row">
-              <Toggle label="لنگر خمشی M" checked={diagram.moment} accent="var(--moment)" onChange={(v) => onDiagramChange({ ...diagram, moment: v })} />
-              <Toggle label="برش V" checked={diagram.shear} accent="var(--shear)" onChange={(v) => onDiagramChange({ ...diagram, shear: v })} />
-              <Toggle label="محوری N" checked={diagram.axial} accent="var(--axial)" onChange={(v) => onDiagramChange({ ...diagram, axial: v })} />
-              <Toggle label="تغییرشکل" checked={diagram.deformed} accent="var(--deformed)" onChange={(v) => onDiagramChange({ ...diagram, deformed: v })} />
-              <Toggle label="بارها" checked={diagram.loads} accent="var(--load)" onChange={(v) => onDiagramChange({ ...diagram, loads: v })} />
-            </div>
-          </section>
+          <SummaryKpis
+            summary={activeSummary}
+            isEnvelope={isEnvelope}
+            tol={isEnvelope ? envTol : activeTol}
+            allTruss={model.elements.length > 0 && model.elements.every((element) => element.type === 'truss')}
+          />
 
           <section className="group">
             <div className="group-head">
@@ -212,33 +209,37 @@ export function ResultsPanel({
               <span className="group-hint">{isEnvelope ? 'بازهٔ پوش · kN · kN·m' : 'kN · kN·m'}</span>
             </div>
             {isEnvelope ? (
-              envelope.reactions.length === 0 ? (
+              env.reactions.length === 0 ? (
                 <p className="note">تکیه‌گاهی تعریف نشده است.</p>
               ) : (
-                <div className="table-wrap">
-                  <table className="data-table">
+                <div className="table-wrap envelope-reactions-wrap">
+                  <table className="data-table compact envelope-reactions-table">
                     <thead>
                       <tr>
                         <th>گره</th>
-                        <th>Rx بیشینه</th>
-                        <th>Rx کمینه</th>
-                        <th>Ry بیشینه</th>
-                        <th>Ry کمینه</th>
-                        <th>Mz بیشینه</th>
-                        <th>Mz کمینه</th>
+                        <th>حالت</th>
+                        <th>Rx [kN]</th>
+                        <th>Ry [kN]</th>
+                        <th>Mz [kN·m]</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {envelope.reactions.map((r) => (
-                        <tr key={r.node} onClick={() => onSelect({ kind: 'node', id: r.node })}>
-                          <td>{fmtInt(r.node)}</td>
-                          <td dir="ltr">{fmt(r.rxMax.value, 2)}</td>
-                          <td dir="ltr">{fmt(r.rxMin.value, 2)}</td>
-                          <td dir="ltr">{fmt(r.ryMax.value, 2)}</td>
-                          <td dir="ltr">{fmt(r.ryMin.value, 2)}</td>
-                          <td dir="ltr">{fmt(r.rmMax.value, 2)}</td>
-                          <td dir="ltr">{fmt(r.rmMin.value, 2)}</td>
-                        </tr>
+                      {env.reactions.map((r) => (
+                        <Fragment key={r.node}>
+                          <tr data-row="max" onClick={() => onSelect({ kind: 'node', id: r.node })}>
+                            <td rowSpan={2} className="envelope-node-cell">{fmtInt(r.node)}</td>
+                            <td><span className="kind-badge is-case">بیشینه</span></td>
+                            <td dir="ltr">{fmtTol(r.rxMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.ryMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.rmMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                          </tr>
+                          <tr data-row="min" onClick={() => onSelect({ kind: 'node', id: r.node })}>
+                            <td><span className="kind-badge is-combination">کمینه</span></td>
+                            <td dir="ltr">{fmtTol(r.rxMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.ryMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.rmMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                          </tr>
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -265,9 +266,9 @@ export function ResultsPanel({
                         onClick={() => onSelect({ kind: 'node', id: r.node })}
                       >
                         <td>{fmtInt(r.node)}</td>
-                        <td dir="ltr">{fmt(r.rx, 2)}</td>
-                        <td dir="ltr">{fmt(r.ry, 2)}</td>
-                        <td dir="ltr">{fmt(r.rm, 2)}</td>
+                        <td dir="ltr">{fmtTol(r.rx, NUM_DECIMALS.force, activeTol.force)}</td>
+                        <td dir="ltr">{fmtTol(r.ry, NUM_DECIMALS.force, activeTol.force)}</td>
+                        <td dir="ltr">{fmtTol(r.rm, NUM_DECIMALS.moment, activeTol.moment)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -281,16 +282,28 @@ export function ResultsPanel({
               <h3>حالت‌ها و ترکیب‌ها</h3>
               <span className="group-hint">برای تغییر نما کلیک کنید</span>
             </div>
-            <div className="table-wrap">
+            <div className="table-wrap source-table-wrap">
               <table className="data-table compact source-table">
                 <thead>
                   <tr>
                     <th>منبع</th>
                     <th>نوع</th>
-                    <th>δ max [mm]</th>
-                    <th>M max [kN·m]</th>
-                    <th>V max [kN]</th>
-                    <th>N max [kN]</th>
+                    <th>
+                      <span className="th-main">δ max</span>
+                      <span className="th-unit">[mm]</span>
+                    </th>
+                    <th>
+                      <span className="th-main">M بحرانی</span>
+                      <span className="th-unit">[kN·m]</span>
+                    </th>
+                    <th>
+                      <span className="th-main">V بحرانی</span>
+                      <span className="th-unit">[kN]</span>
+                    </th>
+                    <th>
+                      <span className="th-main">N بحرانی</span>
+                      <span className="th-unit">[kN]</span>
+                    </th>
                     <th>تعادل</th>
                   </tr>
                 </thead>
@@ -298,20 +311,21 @@ export function ResultsPanel({
                   {sources.map((src) => {
                     const res = full.results.find((cr) => cr.name === src.name)?.result;
                     if (!res) return null;
+                    const resTol = resultTolerance(res.equilibrium.scale);
                     return (
                       <tr
                         key={src.name}
                         className={viewSource === src.name ? 'is-selected' : ''}
                         onClick={() => onViewSourceChange(src.name)}
                       >
-                        <td dir="ltr">{src.name}</td>
+                        <td className="source-name-cell"><CombinationName name={src.name} /></td>
                         <td>
                           <span className={`kind-badge is-${src.kind}`}>{src.kind === 'combination' ? 'ترکیب' : 'حالت'}</span>
                         </td>
-                        <td dir="ltr">{fmt(res.maxDisplacement * 1000, 2)}</td>
-                        <td dir="ltr">{fmt(res.maxMoment, 1)}</td>
-                        <td dir="ltr">{fmt(res.maxShear, 1)}</td>
-                        <td dir="ltr">{fmt(res.maxAxial, 1)}</td>
+                        <td dir="ltr">{fmtTol(res.maxDisplacement * 1000, NUM_DECIMALS.dispMm, resTol.disp * 1000)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.moment).value, NUM_DECIMALS.moment, resTol.moment)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.shear).value, NUM_DECIMALS.force, resTol.force)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.axial).value, NUM_DECIMALS.force, resTol.force)}</td>
                         <td>{res.equilibrium.ok ? <IconCheck size={14} /> : <IconAlert size={14} />}</td>
                       </tr>
                     );
@@ -319,21 +333,19 @@ export function ResultsPanel({
                 </tbody>
               </table>
             </div>
-            {envelope ? (
-              <button
-                type="button"
-                className={`wide-btn ${viewSource === 'envelope' ? 'is-active' : ''}`}
-                onClick={() => onViewSourceChange('envelope')}
-              >
-                <IconEnvelope size={16} />
-                <span>نمای پوش روی {fmtInt(envelope.sources.length)} منبع</span>
-              </button>
-            ) : null}
+            <button
+              type="button"
+              className={`wide-btn ${viewSource === 'envelope' ? 'is-active' : ''}`}
+              onClick={() => onViewSourceChange('envelope')}
+            >
+              <IconEnvelope size={16} />
+              <span>نمای پوش روی {fmtInt(env.sources.length)} منبع</span>
+            </button>
           </section>
 
           <p className="note">
             روش حل: سختی مستقیم، خطی-الاستیک ({fmtInt(model.nodes.length * 3)} درجهٔ آزادی). قرارداد علامت: کشش محوری
-            مثبت، لنگر خمشی افتادگی مثبت، برش بر اساس محور محلی عضو.
+            مثبت، لنگر خمشی افتادگی مثبت، برش مثبت با dM/dx = V.
           </p>
         </>
       ) : null}
@@ -361,15 +373,15 @@ export function ResultsPanel({
                       </tr>
                     </thead>
                     <tbody>
-                      {envelope.nodes.map((n) => (
+                      {env.nodes.map((n) => (
                         <tr key={n.node} onClick={() => onSelect({ kind: 'node', id: n.node })}>
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.uxMax.value * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.uxMin.value * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.uyMax.value * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.uyMin.value * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.rzMax.value * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.rzMin.value * 1000, 2)}</td>
+                          <td dir="ltr">{fmtTol(n.uxMax.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uxMin.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uyMax.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uyMin.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rzMax.value * 1000, NUM_DECIMALS.rotationMrad, envTol.rotation * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rzMin.value * 1000, NUM_DECIMALS.rotationMrad, envTol.rotation * 1000)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -395,14 +407,14 @@ export function ResultsPanel({
                       </tr>
                     </thead>
                     <tbody>
-                      {envelope.members.map((em) => (
+                      {env.members.map((em) => (
                         <tr key={em.element} onClick={() => onSelect({ kind: 'element', id: em.element })}>
                           <td>{fmtInt(em.element)}</td>
-                          <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
-                          <td dir="ltr">{fmt(em.momentMax.x ?? 0, 2)}</td>
+                          <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                          <td dir="ltr">{fmt(em.momentMax.x ?? 0, NUM_DECIMALS.coord)}</td>
                           <td dir="ltr">{em.momentMax.case}</td>
-                          <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
-                          <td dir="ltr">{fmt(em.momentMin.x ?? 0, 2)}</td>
+                          <td dir="ltr">{fmtTol(em.momentMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                          <td dir="ltr">{fmt(em.momentMin.x ?? 0, NUM_DECIMALS.coord)}</td>
                           <td dir="ltr">{em.momentMin.case}</td>
                         </tr>
                       ))}
@@ -436,9 +448,9 @@ export function ResultsPanel({
                           onClick={() => onSelect({ kind: 'node', id: n.node })}
                         >
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.ux * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.uy * 1000, 2)}</td>
-                          <td dir="ltr">{fmt(n.rz * 1000, 2)}</td>
+                          <td dir="ltr">{fmtTol(n.ux * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uy * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rz * 1000, NUM_DECIMALS.rotationMrad, activeTol.rotation * 1000)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -472,12 +484,12 @@ export function ResultsPanel({
                           onClick={() => onSelect({ kind: 'element', id: m.element })}
                         >
                           <td>{fmtInt(m.element)}</td>
-                          <td dir="ltr">{fmt(m.axialI, 1)}</td>
-                          <td dir="ltr">{fmt(m.shearI, 1)}</td>
-                          <td dir="ltr">{fmt(m.momentI, 1)}</td>
-                          <td dir="ltr">{fmt(m.axialJ, 1)}</td>
-                          <td dir="ltr">{fmt(m.shearJ, 1)}</td>
-                          <td dir="ltr">{fmt(m.momentJ, 1)}</td>
+                          <td dir="ltr">{fmtTol(m.axialI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentI, NUM_DECIMALS.moment, activeTol.moment)}</td>
+                          <td dir="ltr">{fmtTol(m.axialJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentJ, NUM_DECIMALS.moment, activeTol.moment)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -510,10 +522,10 @@ export function ResultsPanel({
                           <tbody>
                             {member.stations.map((s, i) => (
                               <tr key={i}>
-                                <td dir="ltr">{fmt(s.x, 3)}</td>
-                                <td dir="ltr">{fmt(s.axial, 2)}</td>
-                                <td dir="ltr">{fmt(s.shear, 2)}</td>
-                                <td dir="ltr">{fmt(s.moment, 2)}</td>
+                                <td dir="ltr">{fmt(s.x, NUM_DECIMALS.coord)}</td>
+                                <td dir="ltr">{fmtTol(s.axial, NUM_DECIMALS.force, activeTol.force)}</td>
+                                <td dir="ltr">{fmtTol(s.shear, NUM_DECIMALS.force, activeTol.force)}</td>
+                                <td dir="ltr">{fmtTol(s.moment, NUM_DECIMALS.moment, activeTol.moment)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -531,111 +543,107 @@ export function ResultsPanel({
       ) : null}
 
       {subTab === 'envelope' ? (
-        envelope ? (
-          <>
-            <div className="status-banner is-info">
-              <span className="status-icon">
-                <IconEnvelope size={15} />
-              </span>
-              <div>
-                <div className="status-title">پوش نتایج</div>
-                <div className="status-sub">
-                  منابع: {envelope.sources.join('، ')} — {full.combinations.length > 0 ? 'ترکیب‌های بار' : 'حالت‌های بار'}
-                </div>
+        <>
+          <div className="status-banner is-info">
+            <span className="status-icon">
+              <IconEnvelope size={15} />
+            </span>
+            <div>
+              <div className="status-title">پوش نتایج</div>
+              <div className="status-sub">
+                منابع: <SourceList names={env.sources} /> — {full.combinations.length > 0 ? 'ترکیب‌های بار' : 'حالت‌های بار'}
               </div>
             </div>
-            <section className="group">
-              <div className="group-head">
-                <h3>حداکثر و حداقل‌های پوش</h3>
-                <span className="group-hint">با منبع حاکم</span>
-              </div>
-              <div className="table-wrap">
-                <table className="data-table compact">
-                  <thead>
-                    <tr>
-                      <th>کمیت</th>
-                      <th>بیشینه</th>
-                      <th>موقعیت</th>
-                      <th>منبع</th>
-                      <th>کمینه</th>
-                      <th>موقعیت</th>
-                      <th>منبع</th>
+          </div>
+          <section className="group">
+            <div className="group-head">
+              <h3>حداکثر و حداقل‌های پوش</h3>
+              <span className="group-hint">با منبع حاکم</span>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>کمیت</th>
+                    <th>بیشینه</th>
+                    <th>موقعیت</th>
+                    <th>منبع</th>
+                    <th>کمینه</th>
+                    <th>موقعیت</th>
+                    <th>منبع</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(
+                    [
+                      ['لنگر M [kN·m]', env.summary.moment, NUM_DECIMALS.moment, 'moment', 1],
+                      ['برش V [kN]', env.summary.shear, NUM_DECIMALS.force, 'force', 1],
+                      ['محوری N [kN]', env.summary.axial, NUM_DECIMALS.force, 'force', 1],
+                      ['ux [mm]', env.summary.ux, NUM_DECIMALS.dispMm, 'disp', 1000],
+                      ['uy [mm]', env.summary.uy, NUM_DECIMALS.dispMm, 'disp', 1000],
+                      ['θ [mrad]', env.summary.rz, NUM_DECIMALS.rotationMrad, 'rotation', 1000],
+                      ['Rx [kN]', env.summary.rx, NUM_DECIMALS.force, 'force', 1],
+                      ['Ry [kN]', env.summary.ry, NUM_DECIMALS.force, 'force', 1],
+                      ['Mz [kN·m]', env.summary.rm, NUM_DECIMALS.moment, 'moment', 1],
+                    ] as Array<[string, Range, number, keyof ResultTolerance, number]>
+                  ).map(([label, range, digits, kind, factor]) => (
+                    <tr key={label}>
+                      <td>{label}</td>
+                      <td dir="ltr">{fmtTol(range.max.value * factor, digits, envTol[kind] * factor)}</td>
+                      <td className="loc-cell">{locationText(range.max)}</td>
+                      <td dir="ltr">{range.max.case}</td>
+                      <td dir="ltr">{fmtTol(range.min.value * factor, digits, envTol[kind] * factor)}</td>
+                      <td className="loc-cell">{locationText(range.min)}</td>
+                      <td dir="ltr">{range.min.case}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {(
-                      [
-                        ['لنگر M [kN·m]', envelope.summary.moment, 2],
-                        ['برش V [kN]', envelope.summary.shear, 2],
-                        ['محوری N [kN]', envelope.summary.axial, 2],
-                        ['ux [mm]', envelope.summary.ux, 3],
-                        ['uy [mm]', envelope.summary.uy, 3],
-                        ['θ [mrad]', envelope.summary.rz, 3],
-                        ['Rx [kN]', envelope.summary.rx, 2],
-                        ['Ry [kN]', envelope.summary.ry, 2],
-                        ['Mz [kN·m]', envelope.summary.rm, 2],
-                      ] as Array<[string, Range, number]>
-                    ).map(([label, range, digits]) => (
-                      <tr key={label}>
-                        <td>{label}</td>
-                        <td dir="ltr">{fmt(range.max.value, digits)}</td>
-                        <td className="loc-cell">{locationText(range.max)}</td>
-                        <td dir="ltr">{range.max.case}</td>
-                        <td dir="ltr">{fmt(range.min.value, digits)}</td>
-                        <td className="loc-cell">{locationText(range.min)}</td>
-                        <td dir="ltr">{range.min.case}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="note">
-                بیشینهٔ تغییرمکان: {fmt(envelope.summary.displacement.value * 1000, 2)} mm در{' '}
-                {locationText(envelope.summary.displacement)} (منبع {envelope.summary.displacement.case}).
-              </p>
-            </section>
-            <section className="group">
-              <div className="group-head">
-                <h3>پوش اعضا</h3>
-                <span className="group-hint">M · V · N</span>
-              </div>
-              <div className="table-wrap">
-                <table className="data-table compact">
-                  <thead>
-                    <tr>
-                      <th>عضو</th>
-                      <th>M بیشینه</th>
-                      <th>M کمینه</th>
-                      <th>V بیشینه</th>
-                      <th>V کمینه</th>
-                      <th>N بیشینه</th>
-                      <th>N کمینه</th>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="note">
+              بیشینهٔ تغییرمکان: {fmtTol(env.summary.displacement.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)} mm در{' '}
+              {locationText(env.summary.displacement)} (منبع {env.summary.displacement.case}).
+            </p>
+          </section>
+          <section className="group">
+            <div className="group-head">
+              <h3>پوش اعضا</h3>
+              <span className="group-hint">M · V · N</span>
+            </div>
+            <div className="table-wrap">
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>عضو</th>
+                    <th>M بیشینه</th>
+                    <th>M کمینه</th>
+                    <th>V بیشینه</th>
+                    <th>V کمینه</th>
+                    <th>N بیشینه</th>
+                    <th>N کمینه</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {env.members.map((em) => (
+                    <tr
+                      key={em.element}
+                      className={selection?.kind === 'element' && selection.id === em.element ? 'is-selected' : ''}
+                      onClick={() => onSelect({ kind: 'element', id: em.element })}
+                    >
+                      <td>{fmtInt(em.element)}</td>
+                      <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                      <td dir="ltr">{fmtTol(em.momentMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                      <td dir="ltr">{fmtTol(em.shearMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.shearMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.axialMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.axialMin.value, NUM_DECIMALS.force, envTol.force)}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {envelope.members.map((em) => (
-                      <tr
-                        key={em.element}
-                        className={selection?.kind === 'element' && selection.id === em.element ? 'is-selected' : ''}
-                        onClick={() => onSelect({ kind: 'element', id: em.element })}
-                      >
-                        <td>{fmtInt(em.element)}</td>
-                        <td dir="ltr">{fmt(em.momentMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.momentMin.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.shearMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.shearMin.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.axialMax.value, 2)}</td>
-                        <td dir="ltr">{fmt(em.axialMin.value, 2)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
-          </>
-        ) : (
-          <p className="note">پوشی در دسترس نیست.</p>
-        )
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
       ) : null}
 
       {subTab === 'trace' ? <TracePanel model={model} source={traceSource} /> : null}
