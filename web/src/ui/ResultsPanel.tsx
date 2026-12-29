@@ -1,5 +1,5 @@
 import { Fragment, useState } from 'react';
-import { equilibriumDisplay, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
+import { equilibriumDisplay, fmt, fmtInt, fmtTol, NUM_DECIMALS, resultTolerance, type ResultTolerance } from '../lib/format';
 import type { Selection } from '../model/modelUtils';
 import type { AnalysisResult, Extreme, FModel, FullAnalysis, Range, Summary } from '../solver/types';
 import type { ViewSource } from './CanvasView';
@@ -68,7 +68,7 @@ function criticalExtreme(range: Range): Extreme {
   return Math.abs(range.min.value) > Math.abs(range.max.value) ? range.min : range.max;
 }
 
-function SummaryKpis({ summary, isEnvelope }: { summary: Summary; isEnvelope: boolean }) {
+function SummaryKpis({ summary, isEnvelope, tol }: { summary: Summary; isEnvelope: boolean; tol: ResultTolerance }) {
   const disp = summary.displacement;
   const moment = criticalExtreme(summary.moment);
   const shear = criticalExtreme(summary.shear);
@@ -81,35 +81,35 @@ function SummaryKpis({ summary, isEnvelope }: { summary: Summary; isEnvelope: bo
     <div className="kpi-grid">
       <Kpi
         label="بیشینهٔ تغییرمکان"
-        value={fmt(disp.value * 1000, NUM_DECIMALS.dispMm)}
+        value={fmtTol(disp.value * 1000, NUM_DECIMALS.dispMm, tol.disp * 1000)}
         unit="mm"
         tone="var(--accent)"
         location={`${locationText(disp)}${isEnvelope ? ` · ${disp.case}` : ''}`}
       />
       <Kpi
         label="لنگر خمشی"
-        value={fmt(moment.value, NUM_DECIMALS.moment)}
+        value={fmtTol(moment.value, NUM_DECIMALS.moment, tol.moment)}
         unit="kN·m"
         tone="var(--moment)"
         location={`${locationText(moment)}${isEnvelope ? ` · ${moment.case}` : ''}`}
-        secondary={`${moment === summary.moment.min ? 'max' : 'min'}: ${fmt(momentOther.value, NUM_DECIMALS.moment)}`}
+        secondary={`${moment === summary.moment.min ? 'max' : 'min'}: ${fmtTol(momentOther.value, NUM_DECIMALS.moment, tol.moment)}`}
       />
       <Kpi
         label="نیروی برشی"
-        value={fmt(shear.value, NUM_DECIMALS.force)}
+        value={fmtTol(shear.value, NUM_DECIMALS.force, tol.force)}
         unit="kN"
         tone="var(--shear)"
         location={`${locationText(shear)}${isEnvelope ? ` · ${shear.case}` : ''}`}
-        secondary={`${shear === summary.shear.min ? 'max' : 'min'}: ${fmt(shearOther.value, NUM_DECIMALS.force)}`}
+        secondary={`${shear === summary.shear.min ? 'max' : 'min'}: ${fmtTol(shearOther.value, NUM_DECIMALS.force, tol.force)}`}
       />
       <Kpi
         label="نیروی محوری"
-        value={fmt(axial.value, NUM_DECIMALS.force)}
+        value={fmtTol(axial.value, NUM_DECIMALS.force, tol.force)}
         unit="kN"
         tone="var(--axial)"
         location={`${locationText(axial)}${isEnvelope ? ` · ${axial.case}` : ''}`}
         tag={axialTag}
-        secondary={`${axial === summary.axial.min ? 'max' : 'min'}: ${fmt(axialOther.value, NUM_DECIMALS.force)}`}
+        secondary={`${axial === summary.axial.min ? 'max' : 'min'}: ${fmtTol(axialOther.value, NUM_DECIMALS.force, tol.force)}`}
       />
     </div>
   );
@@ -135,6 +135,9 @@ export function ResultsPanel({
   const isEnvelope = viewSource === 'envelope';
   const activeSummary = isEnvelope ? env.summary : result?.summary ?? full.primary.summary;
   const activeResult = isEnvelope ? null : result ?? full.primary;
+  const envScale = Math.max(1, ...full.results.map((cr) => cr.result.equilibrium.scale));
+  const envTol = resultTolerance(envScale);
+  const activeTol = resultTolerance(activeResult?.equilibrium.scale ?? envScale);
   const traceSource = isEnvelope
     ? (full.combinations[0]?.name ?? full.cases[0]?.name ?? 'D')
     : result?.loadCase ?? full.primary.loadCase;
@@ -193,7 +196,7 @@ export function ResultsPanel({
             </div>
           ) : null}
 
-          <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} />
+          <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} tol={isEnvelope ? envTol : activeTol} />
 
           <section className="group">
             <div className="group-head">
@@ -221,15 +224,15 @@ export function ResultsPanel({
                           <tr data-row="max" onClick={() => onSelect({ kind: 'node', id: r.node })}>
                             <td rowSpan={2} className="envelope-node-cell">{fmtInt(r.node)}</td>
                             <td><span className="kind-badge is-case">بیشینه</span></td>
-                            <td dir="ltr">{fmt(r.rxMax.value, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.ryMax.value, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.rmMax.value, NUM_DECIMALS.moment)}</td>
+                            <td dir="ltr">{fmtTol(r.rxMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.ryMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.rmMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                           </tr>
                           <tr data-row="min" onClick={() => onSelect({ kind: 'node', id: r.node })}>
                             <td><span className="kind-badge is-combination">کمینه</span></td>
-                            <td dir="ltr">{fmt(r.rxMin.value, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.ryMin.value, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.rmMin.value, NUM_DECIMALS.moment)}</td>
+                            <td dir="ltr">{fmtTol(r.rxMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.ryMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.rmMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                           </tr>
                         </Fragment>
                       ))}
@@ -258,9 +261,9 @@ export function ResultsPanel({
                         onClick={() => onSelect({ kind: 'node', id: r.node })}
                       >
                         <td>{fmtInt(r.node)}</td>
-                        <td dir="ltr">{fmt(r.rx, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(r.ry, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(r.rm, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmtTol(r.rx, NUM_DECIMALS.force, activeTol.force)}</td>
+                        <td dir="ltr">{fmtTol(r.ry, NUM_DECIMALS.force, activeTol.force)}</td>
+                        <td dir="ltr">{fmtTol(r.rm, NUM_DECIMALS.moment, activeTol.moment)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -303,6 +306,7 @@ export function ResultsPanel({
                   {sources.map((src) => {
                     const res = full.results.find((cr) => cr.name === src.name)?.result;
                     if (!res) return null;
+                    const resTol = resultTolerance(res.equilibrium.scale);
                     return (
                       <tr
                         key={src.name}
@@ -313,10 +317,10 @@ export function ResultsPanel({
                         <td>
                           <span className={`kind-badge is-${src.kind}`}>{src.kind === 'combination' ? 'ترکیب' : 'حالت'}</span>
                         </td>
-                        <td dir="ltr">{fmt(res.maxDisplacement * 1000, NUM_DECIMALS.dispMm)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(res.summary.moment).value, NUM_DECIMALS.moment)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(res.summary.shear).value, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(res.summary.axial).value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmtTol(res.maxDisplacement * 1000, NUM_DECIMALS.dispMm, resTol.disp * 1000)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.moment).value, NUM_DECIMALS.moment, resTol.moment)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.shear).value, NUM_DECIMALS.force, resTol.force)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(res.summary.axial).value, NUM_DECIMALS.force, resTol.force)}</td>
                         <td>{res.equilibrium.ok ? <IconCheck size={14} /> : <IconAlert size={14} />}</td>
                       </tr>
                     );
@@ -367,12 +371,12 @@ export function ResultsPanel({
                       {env.nodes.map((n) => (
                         <tr key={n.node} onClick={() => onSelect({ kind: 'node', id: n.node })}>
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.uxMax.value * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.uxMin.value * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.uyMax.value * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.uyMin.value * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.rzMax.value * 1000, NUM_DECIMALS.rotationMrad)}</td>
-                          <td dir="ltr">{fmt(n.rzMin.value * 1000, NUM_DECIMALS.rotationMrad)}</td>
+                          <td dir="ltr">{fmtTol(n.uxMax.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uxMin.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uyMax.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uyMin.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rzMax.value * 1000, NUM_DECIMALS.rotationMrad, envTol.rotation * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rzMin.value * 1000, NUM_DECIMALS.rotationMrad, envTol.rotation * 1000)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -401,10 +405,10 @@ export function ResultsPanel({
                       {env.members.map((em) => (
                         <tr key={em.element} onClick={() => onSelect({ kind: 'element', id: em.element })}>
                           <td>{fmtInt(em.element)}</td>
-                          <td dir="ltr">{fmt(em.momentMax.value, NUM_DECIMALS.moment)}</td>
+                          <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                           <td dir="ltr">{fmt(em.momentMax.x ?? 0, NUM_DECIMALS.coord)}</td>
                           <td dir="ltr">{em.momentMax.case}</td>
-                          <td dir="ltr">{fmt(em.momentMin.value, NUM_DECIMALS.moment)}</td>
+                          <td dir="ltr">{fmtTol(em.momentMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                           <td dir="ltr">{fmt(em.momentMin.x ?? 0, NUM_DECIMALS.coord)}</td>
                           <td dir="ltr">{em.momentMin.case}</td>
                         </tr>
@@ -439,9 +443,9 @@ export function ResultsPanel({
                           onClick={() => onSelect({ kind: 'node', id: n.node })}
                         >
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.ux * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.uy * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.rz * 1000, NUM_DECIMALS.rotationMrad)}</td>
+                          <td dir="ltr">{fmtTol(n.ux * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uy * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rz * 1000, NUM_DECIMALS.rotationMrad, activeTol.rotation * 1000)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -475,12 +479,12 @@ export function ResultsPanel({
                           onClick={() => onSelect({ kind: 'element', id: m.element })}
                         >
                           <td>{fmtInt(m.element)}</td>
-                          <td dir="ltr">{fmt(m.axialI, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.shearI, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.momentI, NUM_DECIMALS.moment)}</td>
-                          <td dir="ltr">{fmt(m.axialJ, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.shearJ, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.momentJ, NUM_DECIMALS.moment)}</td>
+                          <td dir="ltr">{fmtTol(m.axialI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentI, NUM_DECIMALS.moment, activeTol.moment)}</td>
+                          <td dir="ltr">{fmtTol(m.axialJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentJ, NUM_DECIMALS.moment, activeTol.moment)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -514,9 +518,9 @@ export function ResultsPanel({
                             {member.stations.map((s, i) => (
                               <tr key={i}>
                                 <td dir="ltr">{fmt(s.x, NUM_DECIMALS.coord)}</td>
-                                <td dir="ltr">{fmt(s.axial, NUM_DECIMALS.force)}</td>
-                                <td dir="ltr">{fmt(s.shear, NUM_DECIMALS.force)}</td>
-                                <td dir="ltr">{fmt(s.moment, NUM_DECIMALS.moment)}</td>
+                                <td dir="ltr">{fmtTol(s.axial, NUM_DECIMALS.force, activeTol.force)}</td>
+                                <td dir="ltr">{fmtTol(s.shear, NUM_DECIMALS.force, activeTol.force)}</td>
+                                <td dir="ltr">{fmtTol(s.moment, NUM_DECIMALS.moment, activeTol.moment)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -567,23 +571,23 @@ export function ResultsPanel({
                 <tbody>
                   {(
                     [
-                      ['لنگر M [kN·m]', env.summary.moment, NUM_DECIMALS.moment],
-                      ['برش V [kN]', env.summary.shear, NUM_DECIMALS.force],
-                      ['محوری N [kN]', env.summary.axial, NUM_DECIMALS.force],
-                      ['ux [mm]', env.summary.ux, NUM_DECIMALS.dispMm],
-                      ['uy [mm]', env.summary.uy, NUM_DECIMALS.dispMm],
-                      ['θ [mrad]', env.summary.rz, NUM_DECIMALS.rotationMrad],
-                      ['Rx [kN]', env.summary.rx, NUM_DECIMALS.force],
-                      ['Ry [kN]', env.summary.ry, NUM_DECIMALS.force],
-                      ['Mz [kN·m]', env.summary.rm, NUM_DECIMALS.moment],
-                    ] as Array<[string, Range, number]>
-                  ).map(([label, range, digits]) => (
+                      ['لنگر M [kN·m]', env.summary.moment, NUM_DECIMALS.moment, 'moment', 1],
+                      ['برش V [kN]', env.summary.shear, NUM_DECIMALS.force, 'force', 1],
+                      ['محوری N [kN]', env.summary.axial, NUM_DECIMALS.force, 'force', 1],
+                      ['ux [mm]', env.summary.ux, NUM_DECIMALS.dispMm, 'disp', 1000],
+                      ['uy [mm]', env.summary.uy, NUM_DECIMALS.dispMm, 'disp', 1000],
+                      ['θ [mrad]', env.summary.rz, NUM_DECIMALS.rotationMrad, 'rotation', 1000],
+                      ['Rx [kN]', env.summary.rx, NUM_DECIMALS.force, 'force', 1],
+                      ['Ry [kN]', env.summary.ry, NUM_DECIMALS.force, 'force', 1],
+                      ['Mz [kN·m]', env.summary.rm, NUM_DECIMALS.moment, 'moment', 1],
+                    ] as Array<[string, Range, number, keyof ResultTolerance, number]>
+                  ).map(([label, range, digits, kind, factor]) => (
                     <tr key={label}>
                       <td>{label}</td>
-                      <td dir="ltr">{fmt(range.max.value, digits)}</td>
+                      <td dir="ltr">{fmtTol(range.max.value * factor, digits, envTol[kind] * factor)}</td>
                       <td className="loc-cell">{locationText(range.max)}</td>
                       <td dir="ltr">{range.max.case}</td>
-                      <td dir="ltr">{fmt(range.min.value, digits)}</td>
+                      <td dir="ltr">{fmtTol(range.min.value * factor, digits, envTol[kind] * factor)}</td>
                       <td className="loc-cell">{locationText(range.min)}</td>
                       <td dir="ltr">{range.min.case}</td>
                     </tr>
@@ -592,7 +596,7 @@ export function ResultsPanel({
               </table>
             </div>
             <p className="note">
-              بیشینهٔ تغییرمکان: {fmt(env.summary.displacement.value * 1000, NUM_DECIMALS.dispMm)} mm در{' '}
+              بیشینهٔ تغییرمکان: {fmtTol(env.summary.displacement.value * 1000, NUM_DECIMALS.dispMm, envTol.disp * 1000)} mm در{' '}
               {locationText(env.summary.displacement)} (منبع {env.summary.displacement.case}).
             </p>
           </section>
@@ -622,12 +626,12 @@ export function ResultsPanel({
                       onClick={() => onSelect({ kind: 'element', id: em.element })}
                     >
                       <td>{fmtInt(em.element)}</td>
-                      <td dir="ltr">{fmt(em.momentMax.value, NUM_DECIMALS.moment)}</td>
-                      <td dir="ltr">{fmt(em.momentMin.value, NUM_DECIMALS.moment)}</td>
-                      <td dir="ltr">{fmt(em.shearMax.value, NUM_DECIMALS.force)}</td>
-                      <td dir="ltr">{fmt(em.shearMin.value, NUM_DECIMALS.force)}</td>
-                      <td dir="ltr">{fmt(em.axialMax.value, NUM_DECIMALS.force)}</td>
-                      <td dir="ltr">{fmt(em.axialMin.value, NUM_DECIMALS.force)}</td>
+                      <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                      <td dir="ltr">{fmtTol(em.momentMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                      <td dir="ltr">{fmtTol(em.shearMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.shearMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.axialMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                      <td dir="ltr">{fmtTol(em.axialMin.value, NUM_DECIMALS.force, envTol.force)}</td>
                     </tr>
                   ))}
                 </tbody>

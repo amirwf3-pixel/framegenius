@@ -394,7 +394,44 @@ export default function App() {
   };
 
   const openReport = () => {
-    setSvgMarkup(svgRef.current ? svgRef.current.outerHTML : null);
+    const svg = svgRef.current;
+    if (!svg) {
+      setSvgMarkup(null);
+      setReportOpen(true);
+      return;
+    }
+    const clone = svg.cloneNode(true) as SVGSVGElement;
+    clone.classList.remove('stage-svg');
+    clone.classList.add('report-figure');
+    clone.querySelectorAll('.member-hover-line, .hover-point, .draft-line, .draft-end').forEach((node) => node.remove());
+    const content = svg.querySelector('.fit-content');
+    if (content) {
+      const box = (content as SVGGElement).getBBox();
+      if (box.width > 0 && box.height > 0) {
+        const maxWidth = 718;
+        const maxHeight = 396.85;
+        let labelFont = 11;
+        let pad = 14;
+        let w = box.width + pad * 2;
+        let h = box.height + pad * 2;
+        for (let i = 0; i < 3; i += 1) {
+          const scale = Math.min(maxWidth / w, maxHeight / h);
+          labelFont = Math.max(11, 10.9 / scale);
+          pad = 14 + Math.max(0, labelFont - 11) * 2.2;
+          w = box.width + pad * 2;
+          h = box.height + pad * 2;
+        }
+        const finalScale = Math.min(maxWidth / w, maxHeight / h);
+        labelFont = Math.max(11, 10.9 / finalScale);
+        const x = box.x - pad;
+        const y = box.y - pad;
+        clone.setAttribute('viewBox', `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+        clone.setAttribute('width', String(Math.round(w)));
+        clone.setAttribute('height', String(Math.round(h)));
+        clone.setAttribute('style', `--report-label-font: ${labelFont.toFixed(2)}px;`);
+      }
+    }
+    setSvgMarkup(clone.outerHTML);
     setReportOpen(true);
   };
 

@@ -142,6 +142,20 @@ const LABEL_OFFSETS: Array<[number, number]> = [
   [58, -28],
   [-58, 28],
   [58, 28],
+  [0, -70],
+  [0, 70],
+  [-72, 0],
+  [72, 0],
+  [-72, -28],
+  [72, -28],
+  [-72, 28],
+  [72, 28],
+  [0, -84],
+  [0, 84],
+  [-86, 0],
+  [86, 0],
+  [-100, 0],
+  [100, 0],
 ];
 
 function overlapArea(a: LabelSeed, b: LabelSeed): number {
@@ -154,6 +168,7 @@ function placeDiagramLabels(
   candidates: LabelCandidate[],
   size: { w: number; h: number },
   seeds: LabelSeed[],
+  softSeeds: LabelSeed[] = [],
   maxLabels = 120,
 ): DiagramLabel[] {
   const placed = [...seeds];
@@ -163,9 +178,9 @@ function placeDiagramLabels(
   for (const candidate of sorted) {
     if (out.length >= maxLabels) break;
     const w = candidate.text.length * 6.2 + 8;
-    const h = 14;
+    const h = 16;
     let chosen: { x: number; y: number } | null = null;
-    let fallback: { x: number; y: number; overlap: number } | null = null;
+    let fallback: { x: number; y: number; hard: number; total: number } | null = null;
     for (const [dx, dy] of LABEL_OFFSETS) {
       const cx = clamp(candidate.x + dx, w / 2 + 4, size.w - w / 2 - 4);
       const cy = clamp(candidate.y + dy, 10, size.h - 10);
@@ -178,17 +193,21 @@ function placeDiagramLabels(
       ) {
         continue;
       }
-      const box = { x: cx - w / 2, y: cy - 7, w, h };
-      const overlap = placed.reduce((sum, p) => sum + overlapArea(box, p), 0);
-      if (overlap === 0) {
+      const box = { x: cx - w / 2, y: cy - 8, w, h };
+      const hard = placed.reduce((sum, p) => sum + overlapArea(box, p), 0);
+      const soft = softSeeds.reduce((sum, p) => sum + overlapArea(box, p), 0);
+      if (hard === 0 && soft === 0) {
         chosen = { x: cx, y: cy };
         break;
       }
-      if (!fallback || overlap < fallback.overlap) fallback = { x: cx, y: cy, overlap };
+      const total = hard + soft;
+      if (!fallback || hard < fallback.hard || (hard === fallback.hard && total < fallback.total)) {
+        fallback = { x: cx, y: cy, hard, total };
+      }
     }
     if (!chosen && fallback) chosen = { x: fallback.x, y: fallback.y };
     if (!chosen) continue;
-    placed.push({ x: chosen.x - w / 2, y: chosen.y - 7, w, h });
+    placed.push({ x: chosen.x - w / 2, y: chosen.y - 8, w, h });
     placedTexts.push({ x: chosen.x, y: chosen.y, text: candidate.text, node: candidate.node });
     out.push({ x: chosen.x, y: chosen.y, text: candidate.text, color: candidate.color });
   }
@@ -457,6 +476,9 @@ export function CanvasView({
   const pinchRef = useRef<{ pointerIds: [number, number]; startDist: number; startView: View; startMid: P } | null>(null);
   const activePointersRef = useRef<Map<number, P>>(new Map());
   const didInitialFit = useRef(false);
+  const contentRef = useRef<SVGGElement>(null);
+  const fitPendingRef = useRef(0);
+  const fitSafeRef = useRef<{ left: number; right: number; top: number; bottom: number } | null>(null);
 
   const elementsById = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model.elements]);
   const nodesById = useMemo(() => new Map(model.nodes.map((n) => [n.id, n])), [model.nodes]);
@@ -570,12 +592,41 @@ export function CanvasView({
     const zoom = clamp(Math.min(availW / box.width, availH / box.height), 10, 160);
     const safeCx = left + availW / 2;
     const safeCy = top + availH / 2;
+    fitSafeRef.current = { left, right, top, bottom };
+    fitPendingRef.current = 4;
     setView({
       cx: box.cx + (size.w / 2 - safeCx) / zoom,
       cy: box.cy + (safeCy - size.h / 2) / zoom,
       zoom,
     });
   }, [compact, diagram.loads, model, size.w, size.h]);
+
+  useEffect(() => {
+    if (fitPendingRef.current <= 0) return;
+    const group = contentRef.current;
+    const safe = fitSafeRef.current;
+    if (!group || !safe || size.w < 50 || size.h < 50) return;
+    const box = group.getBBox();
+    if (!(box.width > 0 && box.height > 0)) return;
+    const availW = Math.max(60, size.w - safe.left - safe.right);
+    const availH = Math.max(60, size.h - safe.top - safe.bottom);
+    const scale = Math.min(availW / box.width, availH / box.height);
+    const desiredX = safe.left + availW / 2;
+    const desiredY = safe.top + availH / 2;
+    const boxCx = box.x + box.width / 2;
+    const boxCy = box.y + box.height / 2;
+    const worldCx = view.cx + (boxCx - size.w / 2) / view.zoom;
+    const worldCy = view.cy - (boxCy - size.h / 2) / view.zoom;
+    const zoom = clamp(view.zoom * scale, 10, 160);
+    const cx = worldCx - (desiredX - size.w / 2) / zoom;
+    const cy = worldCy + (desiredY - size.h / 2) / zoom;
+    fitPendingRef.current -= 1;
+    if (Math.abs(zoom - view.zoom) / view.zoom > 0.002 || Math.abs(cx - view.cx) * zoom > 0.5 || Math.abs(cy - view.cy) * zoom > 0.5) {
+      setView({ cx, cy, zoom });
+    } else {
+      fitPendingRef.current = 0;
+    }
+  });
 
   useEffect(() => {
     fit();
@@ -970,7 +1021,7 @@ export function CanvasView({
     const addTextSeed = (x: number, y: number, text: string, anchor: 'start' | 'middle' | 'end') => {
       const w = text.length * 6.2 + 8;
       const left = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
-      seeds.push({ x: left - 2, y: y - 11, w: w + 4, h: 16 });
+      seeds.push({ x: left - 2, y: y - 13, w: w + 4, h: 18 });
     };
     const addSegmentSeed = (x1: number, y1: number, x2: number, y2: number, pad = 4) => {
       seeds.push({
@@ -985,7 +1036,6 @@ export function CanvasView({
     };
     const placeLoadLabel = (x: number, y: number, text: string, anchor: 'start' | 'middle' | 'end') => {
       const w = text.length * 6.2 + 8;
-      const h = 16;
       const clampX = (cx: number) =>
         anchor === 'middle'
           ? clamp(cx, w / 2 + 4, size.w - w / 2 - 4)
@@ -995,7 +1045,7 @@ export function CanvasView({
       const clampY = (cy: number) => clamp(cy, 14, size.h - 8);
       const boxAt = (cx: number, cy: number): LabelSeed => {
         const left = anchor === 'middle' ? cx - w / 2 : anchor === 'end' ? cx - w : cx;
-        return { x: left - 2, y: cy - 11, w: w + 4, h };
+        return { x: left - 2, y: cy - 13, w: w + 4, h: 18 };
       };
       const obstacles = [...hudRects, ...seeds];
       const offsets: Array<[number, number]> = [
@@ -1232,47 +1282,9 @@ export function CanvasView({
     toS,
   ]);
 
-  const labelSeeds = useMemo<LabelSeed[]>(() => {
-    const seeds: LabelSeed[] = [...loadLayout.seeds, ...hudRects];
-    for (const n of model.nodes) {
-      const p = toS(n.x, n.y);
-      seeds.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
-    }
-    for (const el of model.elements) {
-      const a = nodesById.get(el.i);
-      const b = nodesById.get(el.j);
-      if (!a || !b) continue;
-      const pa = toS(a.x, a.y);
-      const pb = toS(b.x, b.y);
-      const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-      const ux = (pb.x - pa.x) / len;
-      const uy = (pb.y - pa.y) / len;
-      const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-      const lp = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
-      seeds.push({ x: lp.x - 12, y: lp.y - 10, w: 24, h: 18 });
-    }
-    for (const sup of model.supports) {
-      const n = nodesById.get(sup.node);
-      if (!n) continue;
-      const p = toS(n.x, n.y);
-      const horizontalRoller = sup.ux && !sup.uy;
-      seeds.push({
-        x: horizontalRoller ? p.x - 34 : p.x - 22,
-        y: p.y - 8,
-        w: horizontalRoller ? 56 : 44,
-        h: 38,
-      });
-      if (Math.abs(sup.angle ?? 0) > 1e-9) seeds.push({ x: p.x - 34, y: p.y - 34, w: 68, h: 68 });
-      if ((sup.settle_ux ?? 0) !== 0 || (sup.settle_uy ?? 0) !== 0 || (sup.settle_rz ?? 0) !== 0) {
-        seeds.push({ x: p.x + 10, y: p.y - 14, w: 90, h: 40 });
-      }
-    }
-    return seeds;
-  }, [hudRects, loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
-
-  const diagramNodes = useMemo(() => {
+  const activeDiagramKinds = useMemo<Array<{ kind: DiagramKind; max: number }>>(() => {
     const showEnvelope = envelope !== null && viewSource === 'envelope';
-    const activeDiagrams: Array<{ kind: DiagramKind; max: number }> = [];
+    const active: Array<{ kind: DiagramKind; max: number }> = [];
     if (showEnvelope && envelope) {
       for (const kind of ['moment', 'shear', 'axial'] as const) {
         if (!diagram[kind]) continue;
@@ -1286,13 +1298,147 @@ export function CanvasView({
             );
           }
         }
-        if (maxAbs > 1e-9) activeDiagrams.push({ kind, max: maxAbs });
+        if (maxAbs > 1e-9) active.push({ kind, max: maxAbs });
       }
     } else if (result) {
-      if (diagram.moment && result.maxMoment > 1e-9) activeDiagrams.push({ kind: 'moment', max: result.maxMoment });
-      if (diagram.shear && result.maxShear > 1e-9) activeDiagrams.push({ kind: 'shear', max: result.maxShear });
-      if (diagram.axial && result.maxAxial > 1e-9) activeDiagrams.push({ kind: 'axial', max: result.maxAxial });
+      if (diagram.moment && result.maxMoment > 1e-9) active.push({ kind: 'moment', max: result.maxMoment });
+      if (diagram.shear && result.maxShear > 1e-9) active.push({ kind: 'shear', max: result.maxShear });
+      if (diagram.axial && result.maxAxial > 1e-9) active.push({ kind: 'axial', max: result.maxAxial });
     }
+    return active;
+  }, [diagram, envelope, result, viewSource]);
+
+  const diagramLineSeeds = useMemo<LabelSeed[]>(() => {
+    const seeds: LabelSeed[] = [];
+    const addSegment = (x1: number, y1: number, x2: number, y2: number, pad = 3) => {
+      seeds.push({
+        x: Math.min(x1, x2) - pad,
+        y: Math.min(y1, y2) - pad,
+        w: Math.abs(x2 - x1) + pad * 2,
+        h: Math.abs(y2 - y1) + pad * 2,
+      });
+    };
+    const addPolyline = (points: P[], maxSegments = 8) => {
+      if (points.length < 2) return;
+      const segments = Math.min(maxSegments, points.length - 1);
+      for (let s = 0; s < segments; s += 1) {
+        const i0 = Math.floor((s * (points.length - 1)) / segments);
+        const i1 = Math.floor(((s + 1) * (points.length - 1)) / segments);
+        if (i1 > i0) addSegment(points[i0].x, points[i0].y, points[i1].x, points[i1].y);
+      }
+    };
+    const activeDiagrams = activeDiagramKinds;
+    if (activeDiagrams.length === 0) return seeds;
+    const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
+    const diagramGap = 26;
+    const showEnvelope = envelope !== null && viewSource === 'envelope';
+    if (showEnvelope && envelope) {
+      const displayEnvelope = full ? envelopeDisplayMembers(full, 121) : null;
+      activeDiagrams.forEach((d, di) => {
+        const base = di * (ampMax + diagramGap);
+        for (let memberIndex = 0; memberIndex < envelope.members.length; memberIndex += 1) {
+          const em = envelope.members[memberIndex];
+          const displayEm = displayEnvelope?.[memberIndex] ?? em;
+          const el = elementsById.get(em.element);
+          if (!el) continue;
+          const a = nodesById.get(el.i);
+          const b = nodesById.get(el.j);
+          if (!a || !b) continue;
+          const pa = toS(a.x, a.y);
+          const pb = toS(b.x, b.y);
+          const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+          const perp = { x: -(pb.y - pa.y) / len, y: (pb.x - pa.x) / len };
+          const maxPts: P[] = [];
+          const minPts: P[] = [];
+          for (const s of displayEm.stations) {
+            const t = s.x / em.length;
+            const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
+            const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
+            const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
+            const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
+            maxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
+            minPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
+          }
+          addPolyline(maxPts);
+          addPolyline(minPts);
+        }
+      });
+      return seeds;
+    }
+    if (!result) return seeds;
+    activeDiagrams.forEach((d, di) => {
+      const base = di * (ampMax + diagramGap);
+      for (const member of result.members) {
+        if (member.kind === 'truss' && d.kind !== 'axial') continue;
+        const el = elementsById.get(member.element);
+        if (!el) continue;
+        const a = nodesById.get(el.i);
+        const b = nodesById.get(el.j);
+        if (!a || !b) continue;
+        const pa = toS(a.x, a.y);
+        const pb = toS(b.x, b.y);
+        const perp = { x: Math.sin(member.angle), y: Math.cos(member.angle) };
+        const valueOf = (s: { axial: number; shear: number; moment: number }) =>
+          d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
+        const pts = member.stations.map((s) => {
+          const t = s.x / member.length;
+          const ord = base + (valueOf(s) / d.max) * ampMax;
+          return {
+            x: pa.x + (pb.x - pa.x) * t + perp.x * ord,
+            y: pa.y + (pb.y - pa.y) * t + perp.y * ord,
+          };
+        });
+        const baseA = { x: pa.x + perp.x * base, y: pa.y + perp.y * base };
+        const baseB = { x: pb.x + perp.x * base, y: pb.y + perp.y * base };
+        if (base > 0) addSegment(baseA.x, baseA.y, baseB.x, baseB.y);
+        addPolyline(pts);
+      }
+    });
+    return seeds;
+  }, [activeDiagramKinds, elementsById, envelope, full, nodesById, result, toS, viewSource]);
+
+  const labelSeeds = useMemo(() => {
+    const hard: LabelSeed[] = [...loadLayout.seeds, ...hudRects];
+    const soft: LabelSeed[] = [...diagramLineSeeds];
+    for (const n of model.nodes) {
+      const p = toS(n.x, n.y);
+      soft.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
+    }
+    for (const el of model.elements) {
+      const a = nodesById.get(el.i);
+      const b = nodesById.get(el.j);
+      if (!a || !b) continue;
+      const pa = toS(a.x, a.y);
+      const pb = toS(b.x, b.y);
+      const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+      const ux = (pb.x - pa.x) / len;
+      const uy = (pb.y - pa.y) / len;
+      const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
+      const lp = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
+      soft.push({ x: lp.x - 12, y: lp.y - 10, w: 24, h: 18 });
+    }
+    for (const sup of model.supports) {
+      const n = nodesById.get(sup.node);
+      if (!n) continue;
+      const p = toS(n.x, n.y);
+      const horizontalRoller = sup.ux && !sup.uy;
+      hard.push({
+        x: horizontalRoller ? p.x - 34 : p.x - 22,
+        y: p.y - 8,
+        w: horizontalRoller ? 56 : 44,
+        h: 38,
+      });
+      if (Math.abs(sup.angle ?? 0) > 1e-9) hard.push({ x: p.x - 34, y: p.y - 34, w: 68, h: 68 });
+      if ((sup.settle_ux ?? 0) !== 0 || (sup.settle_uy ?? 0) !== 0 || (sup.settle_rz ?? 0) !== 0) {
+        hard.push({ x: p.x + 10, y: p.y - 14, w: 90, h: 40 });
+      }
+    }
+    return { hard, soft };
+  }, [diagramLineSeeds, hudRects, loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
+
+  const diagramNodes = useMemo(() => {
+    const showEnvelope = envelope !== null && viewSource === 'envelope';
+    const activeDiagrams = activeDiagramKinds;
     const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
     const diagramGap = 26;
 
@@ -1372,6 +1518,26 @@ export function CanvasView({
               <path data-envelope-line="min" d={lineMin} fill="none" stroke={color} strokeWidth={1.9} strokeLinejoin="round" strokeDasharray="5 3" />
             </g>,
           );
+          const maxRange = Math.max(...maxVals) - Math.min(...maxVals);
+          const minRange = Math.max(...minVals) - Math.min(...minVals);
+          const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
+          if (maxRange <= constTol && minRange <= constTol) {
+            const midMax = maxVals[0];
+            const midMin = minVals[0];
+            const midVal = Math.abs(midMax) >= Math.abs(midMin) ? midMax : midMin;
+            const ord = base + (midVal / d.max) * ampMax;
+            const side = ord >= base ? 1 : -1;
+            const midP = { x: (pa.x + pb.x) / 2 + perp.x * ord, y: (pa.y + pb.y) / 2 + perp.y * ord };
+            candidates.push({
+              x: midP.x + perp.x * side * 10,
+              y: midP.y + perp.y * side * 10,
+              text: Math.abs(midMax - midMin) <= constTol ? fmt(midMax, 1) : fmtRange(midMin, midMax, 1),
+              color,
+              priority: 0,
+              node: null,
+            });
+            continue;
+          }
           const addCandidate = (
             idx: number,
             which: 'max' | 'min',
@@ -1413,9 +1579,9 @@ export function CanvasView({
             addCandidate(spanIdx, 'max', spanVal, 2, 'none', null);
           }
         }
-        const labels = placeDiagramLabels(candidates, size, labelSeeds);
+        const labels = placeDiagramLabels(candidates, size, labelSeeds.hard, labelSeeds.soft);
         return (
-          <g key={d.kind}>
+          <g key={d.kind} className="diagram-layer">
             {paths}
             {labels.map((l, i) => (
               <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
@@ -1489,6 +1655,29 @@ export function CanvasView({
             <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
           </g>,
         );
+        let minVal = Infinity;
+        let maxVal = -Infinity;
+        for (const s of member.stations) {
+          const value = valueOf(s);
+          minVal = Math.min(minVal, value);
+          maxVal = Math.max(maxVal, value);
+        }
+        const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
+        if (maxVal - minVal <= constTol) {
+          const midVal = (minVal + maxVal) / 2;
+          const ord = base + (midVal / d.max) * ampMax;
+          const side = ord >= base ? 1 : -1;
+          const midP = { x: (pa.x + pb.x) / 2 + perp.x * ord, y: (pa.y + pb.y) / 2 + perp.y * ord };
+          candidates.push({
+            x: midP.x + perp.x * side * 10,
+            y: midP.y + perp.y * side * 10,
+            text: fmt(midVal, 1),
+            color,
+            priority: 0,
+            node: null,
+          });
+          continue;
+        }
         const addCandidate = (
           idx: number,
           value: number,
@@ -1525,9 +1714,9 @@ export function CanvasView({
           addCandidate(spanIdx, spanVal, 2, 'none', null);
         }
       }
-      const labels = placeDiagramLabels(candidates, size, labelSeeds);
+      const labels = placeDiagramLabels(candidates, size, labelSeeds.hard, labelSeeds.soft);
       return (
-        <g key={d.kind}>
+        <g key={d.kind} className="diagram-layer">
           {paths}
           {labels.map((l, i) => (
             <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
@@ -1537,7 +1726,7 @@ export function CanvasView({
         </g>
       );
     });
-  }, [diagram, elementsById, envelope, full, labelSeeds, nodesById, result, size, toS, viewSource]);
+  }, [activeDiagramKinds, elementsById, envelope, full, labelSeeds, nodesById, result, size, toS, viewSource]);
 
   // deformed shape
   const maxDisp = result?.maxDisplacement ?? 0;
@@ -1808,15 +1997,17 @@ export function CanvasView({
         style={{ cursor: tool === 'select' ? (dragRef.current?.type === 'pan' ? 'grabbing' : 'default') : 'crosshair' }}
       >
         {grid}
-        {diagramNodes}
-        {deformedNodes}
-        {memberNodes}
-        {supportNodes}
-        {loadLayout.distributedNodes}
-        {loadLayout.pointNodes}
-        {loadLayout.nodalNodes}
+        <g ref={contentRef} className="fit-content">
+          {diagramNodes}
+          {deformedNodes}
+          {memberNodes}
+          {supportNodes}
+          {loadLayout.distributedNodes}
+          {loadLayout.pointNodes}
+          {loadLayout.nodalNodes}
+          {nodeMarks}
+        </g>
         {hoverMarker}
-        {nodeMarks}
         {draftLine}
       </svg>
 

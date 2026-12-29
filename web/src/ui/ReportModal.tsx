@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { equilibriumDisplay, fmt, fmtInt, NUM_DECIMALS } from '../lib/format';
+import { equilibriumDisplay, fmt, fmtInt, fmtTol, NUM_DECIMALS, resultTolerance } from '../lib/format';
 import { formatFactor } from '../solver/analyze';
 import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
 import { CombinationName, SourceList } from './CombinationName';
@@ -34,14 +34,14 @@ function criticalExtreme(range: Range): Extreme {
   return Math.abs(range.min.value) > Math.abs(range.max.value) ? range.min : range.max;
 }
 
-function rangeRow(label: string, unit: string, range: Range, digits = 2) {
+function rangeRow(label: string, unit: string, range: Range, digits = 2, tol = 0) {
   return (
     <tr key={label}>
       <td>{label}</td>
-      <td dir="ltr">{fmt(range.max.value, digits)}</td>
+      <td dir="ltr">{fmtTol(range.max.value, digits, tol)}</td>
       <td>{loc(range.max)}</td>
       <td dir="ltr">{range.max.case}</td>
-      <td dir="ltr">{fmt(range.min.value, digits)}</td>
+      <td dir="ltr">{fmtTol(range.min.value, digits, tol)}</td>
       <td>{loc(range.min)}</td>
       <td dir="ltr">{range.min.case}</td>
       <td dir="ltr">{unit}</td>
@@ -67,6 +67,18 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
     : [];
   const sources = full?.results ?? [];
   const equilibrium = activeResult ? equilibriumDisplay(activeResult.equilibrium) : null;
+  const envScale = Math.max(1, ...sources.map((cr) => cr.result.equilibrium.scale));
+  const envTol = resultTolerance(envScale);
+  const activeTol = resultTolerance(activeResult?.equilibrium.scale ?? envScale);
+  const summaryTol = isEnvelope ? envTol : activeTol;
+  const axialCrit = summary ? criticalExtreme(summary.axial) : null;
+  const axialLabel = axialCrit
+    ? Math.abs(axialCrit.value) <= summaryTol.force
+      ? 'صفر'
+      : axialCrit.value < 0
+        ? 'فشاری'
+        : 'کششی'
+    : '';
 
   return (
     <div className="report-overlay" role="dialog" aria-modal="true" aria-label="گزارش تحلیل">
@@ -112,22 +124,22 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                   <div className="sheet-kpis">
                     <div>
                       <span>بیشینهٔ تغییرمکان</span>
-                      <strong dir="ltr">{fmt(summary.displacement.value * 1000, NUM_DECIMALS.dispMm)} mm</strong>
+                      <strong dir="ltr">{fmtTol(summary.displacement.value * 1000, NUM_DECIMALS.dispMm, summaryTol.disp * 1000)} mm</strong>
                       <small>{loc(summary.displacement)}</small>
                     </div>
                     <div>
                       <span>لنگر خمشی بحرانی</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.moment).value, NUM_DECIMALS.moment)} kN·m</strong>
+                      <strong dir="ltr">{fmtTol(criticalExtreme(summary.moment).value, NUM_DECIMALS.moment, summaryTol.moment)} kN·m</strong>
                       <small>{loc(criticalExtreme(summary.moment))}</small>
                     </div>
                     <div>
                       <span>برش بحرانی</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.shear).value, NUM_DECIMALS.force)} kN</strong>
+                      <strong dir="ltr">{fmtTol(criticalExtreme(summary.shear).value, NUM_DECIMALS.force, summaryTol.force)} kN</strong>
                       <small>{loc(criticalExtreme(summary.shear))}</small>
                     </div>
                     <div>
-                      <span>محوری بحرانی ({criticalExtreme(summary.axial).value < 0 ? 'فشاری' : criticalExtreme(summary.axial).value > 0 ? 'کششی' : 'صفر'})</span>
-                      <strong dir="ltr">{fmt(criticalExtreme(summary.axial).value, NUM_DECIMALS.force)} kN</strong>
+                      <span>محوری بحرانی ({axialLabel})</span>
+                      <strong dir="ltr">{fmtTol(criticalExtreme(summary.axial).value, NUM_DECIMALS.force, summaryTol.force)} kN</strong>
                       <small>{loc(criticalExtreme(summary.axial))}</small>
                     </div>
                   </div>
@@ -145,15 +157,15 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       </tr>
                     </thead>
                     <tbody>
-                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, NUM_DECIMALS.moment)}
-                      {rangeRow('برش V', 'kN', summary.shear, NUM_DECIMALS.force)}
-                      {rangeRow('محوری N', 'kN', summary.axial, NUM_DECIMALS.force)}
-                      {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, NUM_DECIMALS.dispMm)}
-                      {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, NUM_DECIMALS.dispMm)}
-                      {rangeRow('دوران θ', 'mrad', { max: { ...summary.rz.max, value: summary.rz.max.value * 1000 }, min: { ...summary.rz.min, value: summary.rz.min.value * 1000 } }, NUM_DECIMALS.rotationMrad)}
-                      {rangeRow('واکنش Rx', 'kN', summary.rx, NUM_DECIMALS.force)}
-                      {rangeRow('واکنش Ry', 'kN', summary.ry, NUM_DECIMALS.force)}
-                      {rangeRow('واکنش Mz', 'kN·m', summary.rm, NUM_DECIMALS.moment)}
+                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, NUM_DECIMALS.moment, summaryTol.moment)}
+                      {rangeRow('برش V', 'kN', summary.shear, NUM_DECIMALS.force, summaryTol.force)}
+                      {rangeRow('محوری N', 'kN', summary.axial, NUM_DECIMALS.force, summaryTol.force)}
+                      {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, NUM_DECIMALS.dispMm, summaryTol.disp * 1000)}
+                      {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, NUM_DECIMALS.dispMm, summaryTol.disp * 1000)}
+                      {rangeRow('دوران θ', 'mrad', { max: { ...summary.rz.max, value: summary.rz.max.value * 1000 }, min: { ...summary.rz.min, value: summary.rz.min.value * 1000 } }, NUM_DECIMALS.rotationMrad, summaryTol.rotation * 1000)}
+                      {rangeRow('واکنش Rx', 'kN', summary.rx, NUM_DECIMALS.force, summaryTol.force)}
+                      {rangeRow('واکنش Ry', 'kN', summary.ry, NUM_DECIMALS.force, summaryTol.force)}
+                      {rangeRow('واکنش Mz', 'kN·m', summary.rm, NUM_DECIMALS.moment, summaryTol.moment)}
                     </tbody>
                   </table></div>
                 </>
@@ -196,18 +208,21 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     </tr>
                   </thead>
                   <tbody>
-                    {sources.map((cr) => (
+                    {sources.map((cr) => {
+                      const resTol = resultTolerance(cr.result.equilibrium.scale);
+                      return (
                       <tr key={cr.name}>
                         <td className="sheet-source-cell"><CombinationName name={cr.name} /></td>
                         <td>{cr.kind === 'combination' ? 'ترکیب' : 'حالت'}</td>
                         <td dir="ltr">{cr.factors.map(([n, f]) => `${formatFactor(f)}${n}`).join(' + ')}</td>
-                        <td dir="ltr">{fmt(cr.result.maxDisplacement * 1000, NUM_DECIMALS.dispMm)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.moment).value, NUM_DECIMALS.moment)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.shear).value, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(criticalExtreme(cr.result.summary.axial).value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmtTol(cr.result.maxDisplacement * 1000, NUM_DECIMALS.dispMm, resTol.disp * 1000)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(cr.result.summary.moment).value, NUM_DECIMALS.moment, resTol.moment)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(cr.result.summary.shear).value, NUM_DECIMALS.force, resTol.force)}</td>
+                        <td dir="ltr">{fmtTol(criticalExtreme(cr.result.summary.axial).value, NUM_DECIMALS.force, resTol.force)}</td>
                         <td>{cr.result.equilibrium.ok ? 'برقرار' : 'هشدار'}</td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table></div>
               </section>
@@ -233,9 +248,9 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                         {reactions.map((r) => (
                           <tr key={r.node}>
                             <td>{fmtInt(r.node)}</td>
-                            <td dir="ltr">{fmt(r.rx, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.ry, NUM_DECIMALS.force)}</td>
-                            <td dir="ltr">{fmt(r.rm, NUM_DECIMALS.moment)}</td>
+                            <td dir="ltr">{fmtTol(r.rx, NUM_DECIMALS.force, activeTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.ry, NUM_DECIMALS.force, activeTol.force)}</td>
+                            <td dir="ltr">{fmtTol(r.rm, NUM_DECIMALS.moment, activeTol.moment)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -258,9 +273,9 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       {activeResult.nodes.map((n) => (
                         <tr key={n.node}>
                           <td>{fmtInt(n.node)}</td>
-                          <td dir="ltr">{fmt(n.ux * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.uy * 1000, NUM_DECIMALS.dispMm)}</td>
-                          <td dir="ltr">{fmt(n.rz * 1000, NUM_DECIMALS.rotationMrad)}</td>
+                          <td dir="ltr">{fmtTol(n.ux * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.uy * 1000, NUM_DECIMALS.dispMm, activeTol.disp * 1000)}</td>
+                          <td dir="ltr">{fmtTol(n.rz * 1000, NUM_DECIMALS.rotationMrad, activeTol.rotation * 1000)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -289,12 +304,12 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                           <td>{fmtInt(m.element)}</td>
                           <td>{m.kind === 'frame' ? 'قاب' : 'خرپا'}</td>
                           <td dir="ltr">{fmt(m.length, NUM_DECIMALS.length)}</td>
-                          <td dir="ltr">{fmt(m.axialI, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.shearI, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.momentI, NUM_DECIMALS.moment)}</td>
-                          <td dir="ltr">{fmt(m.axialJ, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.shearJ, NUM_DECIMALS.force)}</td>
-                          <td dir="ltr">{fmt(m.momentJ, NUM_DECIMALS.moment)}</td>
+                          <td dir="ltr">{fmtTol(m.axialI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearI, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentI, NUM_DECIMALS.moment, activeTol.moment)}</td>
+                          <td dir="ltr">{fmtTol(m.axialJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.shearJ, NUM_DECIMALS.force, activeTol.force)}</td>
+                          <td dir="ltr">{fmtTol(m.momentJ, NUM_DECIMALS.moment, activeTol.moment)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -326,16 +341,16 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     {env.members.map((em) => (
                       <tr key={em.element}>
                         <td>{fmtInt(em.element)}</td>
-                        <td dir="ltr">{fmt(em.momentMax.value, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                         <td dir="ltr">{fmt(em.momentMax.x ?? 0, NUM_DECIMALS.coord)}</td>
                         <td dir="ltr">{em.momentMax.case}</td>
-                        <td dir="ltr">{fmt(em.momentMin.value, NUM_DECIMALS.moment)}</td>
+                        <td dir="ltr">{fmtTol(em.momentMin.value, NUM_DECIMALS.moment, envTol.moment)}</td>
                         <td dir="ltr">{fmt(em.momentMin.x ?? 0, NUM_DECIMALS.coord)}</td>
                         <td dir="ltr">{em.momentMin.case}</td>
-                        <td dir="ltr">{fmt(em.shearMax.value, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(em.shearMin.value, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(em.axialMax.value, NUM_DECIMALS.force)}</td>
-                        <td dir="ltr">{fmt(em.axialMin.value, NUM_DECIMALS.force)}</td>
+                        <td dir="ltr">{fmtTol(em.shearMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                        <td dir="ltr">{fmtTol(em.shearMin.value, NUM_DECIMALS.force, envTol.force)}</td>
+                        <td dir="ltr">{fmtTol(em.axialMax.value, NUM_DECIMALS.force, envTol.force)}</td>
+                        <td dir="ltr">{fmtTol(em.axialMin.value, NUM_DECIMALS.force, envTol.force)}</td>
                       </tr>
                     ))}
                   </tbody>

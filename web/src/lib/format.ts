@@ -136,6 +136,12 @@ export function fmtScaled(value: number, factor: number, digits = 2): string {
   return fmtSignificant(scaled, Math.max(3, digits + 1));
 }
 
+/** Format a scaled matrix/vector value, showing zero when inside result tolerance. */
+export function fmtScaledTol(value: number, factor: number, digits: number, tol: number): string {
+  if (Number.isFinite(value) && Math.abs(value) <= tol) return '۰';
+  return fmtScaled(value, factor, digits);
+}
+
 export interface ParsedNumberInput {
   value: number | null;
   error: string | null;
@@ -157,6 +163,26 @@ export function parseNumberInput(raw: string, min?: number, max?: number): Parse
   if (min !== undefined && value < min) return { value: null, error: `مقدار باید حداقل ${fmt(min, 2)} باشد.` };
   if (max !== undefined && value > max) return { value: null, error: `مقدار باید حداکثر ${fmt(max, 2)} باشد.` };
   return { value, error: null };
+}
+
+export interface ResultTolerance {
+  force: number;
+  moment: number;
+  disp: number;
+  rotation: number;
+}
+
+/** Display tolerances derived from the solver equilibrium scale. */
+export function resultTolerance(scale: number): ResultTolerance {
+  const s = Math.max(scale, 1);
+  const force = 1e-6 * s;
+  return { force, moment: force * s, disp: 1e-9, rotation: 1e-9 };
+}
+
+/** Format a result value, showing zero when it is numerical noise inside tolerance. */
+export function fmtTol(value: number, digits: number, tol: number): string {
+  if (Number.isFinite(value) && Math.abs(value) <= tol) return formatFixed(0, digits);
+  return fmt(value, digits);
 }
 
 export interface EquilibriumLike {

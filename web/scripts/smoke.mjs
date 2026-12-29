@@ -179,6 +179,32 @@ check(
   labelCheck.overlaps === 0 && labelCheck.duplicates === 0 && labelCheck.externalOverlaps === 0,
   JSON.stringify(labelCheck),
 );
+const lineCheck = await page.evaluate(() => {
+  const labels = [...document.querySelectorAll('.diagram-label')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent ?? '', x0: r.left + 1, y0: r.top + 1, x1: r.right - 1, y1: r.bottom - 1 };
+  });
+  const paths = [...document.querySelectorAll('.diagram-layer path')];
+  const hits = [];
+  for (const path of paths) {
+    const len = path.getTotalLength();
+    const ctm = path.getScreenCTM();
+    if (!ctm || !len) continue;
+    const step = Math.max(1, len / 200);
+    for (let d = 0; d <= len; d += step) {
+      const p = path.getPointAtLength(d);
+      const sp = new DOMPoint(p.x, p.y).matrixTransform(ctm);
+      for (const label of labels) {
+        if (sp.x > label.x0 && sp.x < label.x1 && sp.y > label.y0 && sp.y < label.y1) {
+          hits.push(label.text);
+          break;
+        }
+      }
+    }
+  }
+  return { labels: labels.length, paths: paths.length, hits: [...new Set(hits)] };
+});
+check('diagram labels stay clear of diagram lines', lineCheck.labels > 0 && lineCheck.paths > 0 && lineCheck.hits.length === 0, JSON.stringify(lineCheck));
 const loadBounds = await page.evaluate(() => {
   const stage = document.querySelector('.stage')?.getBoundingClientRect();
   if (!stage) return false;
@@ -217,6 +243,20 @@ const fitCheck = await page.evaluate(() => {
   return { huds: huds.length, model: model.length, hits };
 });
 check('fit to screen leaves margin around canvas HUD controls', fitCheck.huds > 0 && fitCheck.model > 0 && fitCheck.hits === 0, JSON.stringify(fitCheck));
+const fitContent = await page.evaluate(() => {
+  const svg = document.querySelector('.stage-svg')?.getBoundingClientRect();
+  const content = document.querySelector('.fit-content')?.getBoundingClientRect();
+  if (!svg || !content) return null;
+  return {
+    inside:
+      content.left >= svg.left - 1 &&
+      content.right <= svg.right + 1 &&
+      content.top >= svg.top - 1 &&
+      content.bottom <= svg.bottom + 1,
+    margin: Math.round(Math.min(content.left - svg.left, svg.right - content.right, content.top - svg.top, svg.bottom - content.bottom)),
+  };
+});
+check('fit to screen keeps diagram and label content inside the canvas', Boolean(fitContent) && fitContent.inside && fitContent.margin >= 0, JSON.stringify(fitContent));
 
 // 2 ─ every bundled example loads and solves
 const exampleChecks = [
@@ -242,6 +282,18 @@ for (const [pattern, expected] of exampleChecks) {
 // 3 ─ feature-specific visuals
 await pickExample(/^خرپای وارن /);
 check('truss example uses only truss members without hinges', (await page.locator('.member-truss').count()) === 7 && (await page.locator('.hinge').count()) === 0);
+await page.getByRole('button', { name: /لنگر خمشی M/ }).click();
+await page.getByRole('button', { name: /محوری N/ }).click();
+await settle(350);
+const axialLabels = await page.locator('.diagram-label').allTextContents();
+check(
+  'constant axial diagram shows one middle label per nonzero member',
+  axialLabels.length === 5 && axialLabels.filter((text) => text === '۱۳٫۳').length === 2 && axialLabels.filter((text) => text === '−۲۴٫۰').length === 2,
+  axialLabels.join(' | '),
+);
+await page.getByRole('button', { name: /محوری N/ }).click();
+await page.getByRole('button', { name: /لنگر خمشی M/ }).click();
+await settle(250);
 const trussMemberBox = await page.locator('.member').first().boundingBox();
 if (trussMemberBox) {
   await page.mouse.move(trussMemberBox.x + trussMemberBox.width / 2, trussMemberBox.y + trussMemberBox.height / 2);
@@ -478,6 +530,28 @@ check(
     traceSteps.inlineMatrices >= 4,
   JSON.stringify(traceSteps),
 );
+const formulaCheck = await page.evaluate(() => {
+  const formulas = [...document.querySelectorAll('.formula')];
+  return {
+    count: formulas.length,
+    ltr: formulas.every((el) => {
+      const style = getComputedStyle(el);
+      return style.direction === 'ltr' && style.unicodeBidi === 'isolate';
+    }),
+    subs: formulas.reduce((sum, el) => sum + el.querySelectorAll('sub').length, 0),
+    sups: formulas.reduce((sum, el) => sum + el.querySelectorAll('sup').length, 0),
+  };
+});
+check(
+  'trace formulas are LTR with real subscripts and superscripts',
+  formulaCheck.count >= 8 && formulaCheck.ltr && formulaCheck.subs >= 10 && formulaCheck.sups >= 2,
+  JSON.stringify(formulaCheck),
+);
+const dofLabelCheck = await page.evaluate(() => {
+  const cells = [...document.querySelectorAll('.trace-dof-table tbody tr')].slice(0, 4).map((tr) => tr.querySelector('td')?.textContent ?? '');
+  return { cells, persian: cells.length > 0 && cells.every((text) => /^[۰-۹]+:/.test(text)), ascii: cells.some((text) => /[0-9]/.test(text)) };
+});
+check('trace DOF labels use Persian node numbers', dofLabelCheck.persian && !dofLabelCheck.ascii, JSON.stringify(dofLabelCheck));
 const traceLayout = await page.evaluate(() => {
   const steps = [...document.querySelectorAll('.trace-step')];
   const blocks = [...document.querySelectorAll('.trace-block')];
@@ -889,6 +963,7 @@ await page.getByRole('button', { name: /گزارش/ }).click();
 await settle(450);
 const reportText = await page.locator('.report-sheet').innerText();
 check('report contains summary, reactions and member forces', reportText.includes('خلاصهٔ نتایج') && reportText.includes('واکنش‌های تکیه‌گاهی') && reportText.includes('نیروهای انتهایی اعضا'));
+check('report tables show no scientific noise', !reportText.includes('×۱۰'), reportText.slice(0, 200));
 const reportCheck = await page.evaluate(() => {
   const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];
   const aligned = cells.length > 0 && cells.every((el) => getComputedStyle(el).textAlign === 'center');
@@ -903,6 +978,7 @@ check(
   reportCheck.count > 0 && reportCheck.aligned && reportCheck.clipped === 0 && reportCheck.fit && !reportCheck.grouping,
   JSON.stringify(reportCheck),
 );
+const stageViewBoxBeforePrint = (await page.locator('.app-shell .stage-svg').getAttribute('viewBox'))?.split(' ').map(Number) ?? [];
 await page.emulateMedia({ media: 'print' });
 const printCheck = await page.evaluate(() => {
   const pageRules = [];
@@ -953,6 +1029,31 @@ check(
   'print stylesheet defines A4 page size and margins',
   printCheck.pageRules.some((rule) => /size:\s*a4/i.test(rule) && /margin:\s*12mm 10mm 14mm/i.test(rule)),
   printCheck.pageRules.join(' | '),
+);
+const reportFigureCheck = await page.evaluate(() => {
+  const svg = document.querySelector('.sheet-figure svg');
+  const vb = svg?.getAttribute('viewBox')?.split(' ').map(Number) ?? [];
+  const style = svg?.getAttribute('style') ?? '';
+  const font = parseFloat(style.match(/--report-label-font:\s*([\d.]+)px/)?.[1] ?? '0');
+  const scale = vb.length === 4 ? Math.min(718 / vb[2], 396.85 / vb[3]) : 0;
+  const small = [...document.querySelectorAll('.report-sheet th, .report-sheet small')]
+    .filter((el) => (el.textContent ?? '').trim())
+    .map((el) => parseFloat(getComputedStyle(el).fontSize));
+  return {
+    viewBox: vb,
+    labelPt: font * scale * 0.75,
+    minSmallPx: small.length ? Math.min(...small) : 0,
+  };
+});
+const reportFigureCropped =
+  reportFigureCheck.viewBox.length === 4 &&
+  stageViewBoxBeforePrint.length === 4 &&
+  reportFigureCheck.viewBox[2] < stageViewBoxBeforePrint[2] &&
+  reportFigureCheck.viewBox[3] < stageViewBoxBeforePrint[3];
+check(
+  'report figure is cropped to content and print labels are at least 8pt',
+  reportFigureCropped && reportFigureCheck.labelPt >= 8 && reportFigureCheck.minSmallPx >= 10.667,
+  JSON.stringify({ ...reportFigureCheck, stageViewBoxBeforePrint }),
 );
 check(
   'print report is black-and-white with hidden app chrome and grayscale figures',
@@ -1143,6 +1244,7 @@ await mobile.goto(baseUrl, { waitUntil: 'networkidle' });
 await mobile.evaluate(() => document.fonts.ready);
 await mobile.waitForTimeout(500);
 check('mobile shows workflow tabs', (await mobile.getByRole('tab', { name: 'نتایج', exact: true }).count()) === 1);
+check('mobile shows the FrameGenius brand name', (await mobile.locator('.brand-name').isVisible()) && (await mobile.locator('.brand-name').innerText()).trim() === 'FrameGenius');
 check('mobile shows the results panel', (await mobile.locator('.panel').isVisible()) && (await mobile.locator('.kpi-value').count()) === 4);
 check('mobile hides the desktop panel resizer', (await mobile.locator('.panel-resizer').evaluate((el) => getComputedStyle(el).display)) === 'none');
 check('mobile shows the diagram toolbar', await mobile.locator('.hud-diagrams').isVisible());
@@ -1187,6 +1289,32 @@ const mobileLabelCheck = await mobile.evaluate(() => {
   return { count: labels.length, overlaps: overlapsCount, hits };
 });
 check('mobile diagram labels avoid loads, arrows and supports', mobileLabelCheck.count > 0 && mobileLabelCheck.overlaps === 0, JSON.stringify(mobileLabelCheck));
+const mobileLineCheck = await mobile.evaluate(() => {
+  const labels = [...document.querySelectorAll('.diagram-label')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { text: el.textContent ?? '', x0: r.left + 1, y0: r.top + 1, x1: r.right - 1, y1: r.bottom - 1 };
+  });
+  const paths = [...document.querySelectorAll('.diagram-layer path')];
+  const hits = [];
+  for (const path of paths) {
+    const len = path.getTotalLength();
+    const ctm = path.getScreenCTM();
+    if (!ctm || !len) continue;
+    const step = Math.max(1, len / 200);
+    for (let d = 0; d <= len; d += step) {
+      const p = path.getPointAtLength(d);
+      const sp = new DOMPoint(p.x, p.y).matrixTransform(ctm);
+      for (const label of labels) {
+        if (sp.x > label.x0 && sp.x < label.x1 && sp.y > label.y0 && sp.y < label.y1) {
+          hits.push(label.text);
+          break;
+        }
+      }
+    }
+  }
+  return { labels: labels.length, paths: paths.length, hits: [...new Set(hits)] };
+});
+check('mobile diagram labels stay clear of diagram lines', mobileLineCheck.labels > 0 && mobileLineCheck.paths > 0 && mobileLineCheck.hits.length === 0, JSON.stringify(mobileLineCheck));
 const mobileLabelHudCheck = () =>
   mobile.evaluate(() => {
     const boxOf = (el) => {
@@ -1209,6 +1337,27 @@ await mobile.waitForTimeout(150);
 await mobile.getByRole('menuitem', { name: /^تیر ساده / }).click();
 await mobile.waitForTimeout(500);
 check('mobile example switch works', (await mobile.locator('.kpi-value').count()) === 4 && (await mobile.locator('.solver-pill.is-ok').count()) === 1);
+await mobile.getByRole('button', { name: /مثال‌ها/ }).click();
+await mobile.waitForTimeout(150);
+await mobile.getByRole('menuitem', { name: /^نشست تکیه‌گاه / }).click();
+await mobile.waitForTimeout(500);
+await mobile.locator('.hud-zoom button[title="تنظیم دید روی مدل"]').click();
+await mobile.waitForTimeout(700);
+const mobileFitContent = await mobile.evaluate(() => {
+  const svg = document.querySelector('.stage-svg')?.getBoundingClientRect();
+  const content = document.querySelector('.fit-content')?.getBoundingClientRect();
+  const settle = document.querySelector('.settle-label')?.getBoundingClientRect();
+  if (!svg || !content || !settle) return null;
+  return {
+    inside:
+      content.left >= svg.left - 1 &&
+      content.right <= svg.right + 1 &&
+      content.top >= svg.top - 1 &&
+      content.bottom <= svg.bottom + 1,
+    settleInside: settle.left >= svg.left - 1 && settle.right <= svg.right + 1,
+  };
+});
+check('mobile fit keeps diagram, labels and settlement text inside the canvas', Boolean(mobileFitContent) && mobileFitContent.inside && mobileFitContent.settleInside, JSON.stringify(mobileFitContent));
 const mobileBeamHudCheck = await mobileLabelHudCheck();
 check('mobile beam labels avoid HUD controls', mobileBeamHudCheck.labels > 0 && mobileBeamHudCheck.hits.length === 0, JSON.stringify(mobileBeamHudCheck));
 await mobile.getByRole('button', { name: /مثال‌ها/ }).click();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { equilibriumDisplay, fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtSci, matrixScale, parseNumberInput } from './format';
+import { equilibriumDisplay, fmt, fmtInt, fmtLatin, fmtPow10, fmtScaled, fmtScaledTol, fmtSci, fmtTol, matrixScale, parseNumberInput, resultTolerance } from './format';
 
 describe('Persian number formatting', () => {
   it('uses Persian digits, fixed decimals and no thousands separator', () => {
@@ -53,6 +53,19 @@ describe('Persian number formatting', () => {
     expect(bad.sumFy).toBe('−۰٫۲۵۰۰۰۰');
     expect(bad.sumMz).toBe('۱٫۵۰۰۰۰۰');
     expect(bad.residual).toBe('۰٫۵۰۰۰۰۰');
+  });
+
+  it('shows result values inside solver tolerance as zero', () => {
+    const tol = resultTolerance(100);
+    expect(tol.force).toBeCloseTo(1e-4, 12);
+    expect(tol.moment).toBeCloseTo(1e-2, 12);
+    expect(fmtTol(1.42e-14, 2, tol.force)).toBe('۰٫۰۰');
+    expect(fmtTol(-1e-12, 2, tol.force)).toBe('۰٫۰۰');
+    expect(fmtTol(0.5, 2, tol.force)).toBe('۰٫۵۰');
+    expect(fmtTol(1e-8, 2, tol.disp * 1000)).toBe('۰٫۰۰');
+    expect(fmtTol(0.01, 2, tol.disp * 1000)).toBe('۰٫۰۱');
+    expect(fmtScaledTol(1e-14, 1e-6, 2, tol.force)).toBe('۰');
+    expect(fmtScaledTol(0.5, 1e-6, 2, tol.force)).toBe('۵۰۰۰۰۰٫۰۰');
   });
 
   it('labels powers of ten with Persian superscripts', () => {

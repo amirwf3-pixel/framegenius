@@ -79,7 +79,7 @@ npm test           # ۱۱۸ تست vitest
 npm run typecheck
 npm run build      # خروجی استاتیک در web/dist
 npm run preview    # http://127.0.0.1:4175
-node scripts/smoke.mjs   # ۱۶۶ بررسی تعاملی مرورگر
+node scripts/smoke.mjs   # ۱۷۶ بررسی تعاملی مرورگر
 ```
 
 ### هستهٔ پایتون (Python 3.10+، بدون وابستگی اجرایی)

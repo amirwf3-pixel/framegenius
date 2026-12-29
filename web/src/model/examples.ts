@@ -138,7 +138,7 @@ const warren: FModel = {
     truss(7, 5, 3),
   ],
   supports: [
-    { node: 1, ux: true, uy: true, rz: true },
+    { node: 1, ux: true, uy: true, rz: false },
     { node: 3, ux: false, uy: true, rz: true },
   ],
   nodal_loads: [
