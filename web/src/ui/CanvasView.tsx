@@ -77,6 +77,8 @@ const DIAGRAM_COLORS: Record<DiagramKind, string> = {
   axial: 'var(--axial)',
 };
 
+type DiagramLabelPosition = 'mid' | 'start' | 'end' | 'interior';
+
 interface LabelCandidate {
   x: number;
   y: number;
@@ -84,6 +86,10 @@ interface LabelCandidate {
   color: string;
   priority: number;
   node?: number | null;
+  element?: number;
+  stationX?: number;
+  position?: DiagramLabelPosition;
+  value?: number;
 }
 
 interface LabelSeed {
@@ -99,6 +105,17 @@ function overlapArea(a: LabelSeed, b: LabelSeed): number {
   return w > 0 && h > 0 ? w * h : 0;
 }
 
+interface FixedDiagramLabelOptions {
+  t?: number;
+  end?: 'start' | 'end' | 'none';
+  element: number;
+  stationX: number;
+  position: DiagramLabelPosition;
+  value: number;
+  node?: number | null;
+  priority?: number;
+}
+
 function fixedDiagramLabel(
   pa: P,
   pb: P,
@@ -109,18 +126,41 @@ function fixedDiagramLabel(
   ampMax: number,
   text: string,
   color: string,
+  options: FixedDiagramLabelOptions,
 ): LabelCandidate {
+  const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
+  const inset = options.end === 'start' ? 20 : options.end === 'end' ? -20 : 0;
+  const t = clamp((options.t ?? 0.5) + inset / len, 0, 1);
   const ord = base + (value / max) * ampMax;
   const side = ord >= base ? 1 : -1;
   const labelOrd = ord + side * 12;
   return {
-    x: (pa.x + pb.x) / 2 + perp.x * labelOrd,
-    y: (pa.y + pb.y) / 2 + perp.y * labelOrd,
+    x: pa.x + (pb.x - pa.x) * t + perp.x * labelOrd,
+    y: pa.y + (pb.y - pa.y) * t + perp.y * labelOrd,
     text,
     color,
-    priority: 0,
-    node: null,
+    priority: options.priority ?? 0,
+    node: options.node ?? null,
+    element: options.element,
+    stationX: options.stationX,
+    position: options.position,
+    value: options.value,
   };
+}
+
+function dedupeDiagramLabels(candidates: LabelCandidate[]): LabelCandidate[] {
+  const out: LabelCandidate[] = [];
+  for (const candidate of [...candidates].sort((a, b) => a.priority - b.priority)) {
+    const duplicate = out.some((existing) => {
+      if (existing.node == null || candidate.node == null || existing.node !== candidate.node) return false;
+      if (existing.text !== candidate.text || existing.value === undefined || candidate.value === undefined) return false;
+      if (Math.abs(existing.value - candidate.value) > 1e-9) return false;
+      const halfWidthSum = (existing.text.length + candidate.text.length) * 3.1 + 8;
+      return Math.abs(existing.x - candidate.x) < halfWidthSum && Math.abs(existing.y - candidate.y) < 18;
+    });
+    if (!duplicate) out.push(candidate);
+  }
+  return out;
 }
 
 function localEndForces(member: MemberResult): number[] {
@@ -1252,13 +1292,23 @@ export function CanvasView({
           const maxVals: number[] = [];
           const minVals: number[] = [];
           let peakVal = 0;
+          let peakIdx = 0;
+          let spanVal = 0;
+          let spanIdx = 0;
           for (const s of em.stations) {
             const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
             const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
             maxVals.push(vmax);
             minVals.push(vmin);
             const crit = criticalValue(vmax, vmin);
-            if (Math.abs(crit) > Math.abs(peakVal)) peakVal = crit;
+            if (Math.abs(crit) > Math.abs(peakVal)) {
+              peakVal = crit;
+              peakIdx = maxVals.length - 1;
+            }
+            if (d.kind === 'moment' && s.momentMax > spanVal) {
+              spanVal = s.momentMax;
+              spanIdx = maxVals.length - 1;
+            }
           }
           if (Math.abs(peakVal) < 1e-12) continue;
           const color = DIAGRAM_COLORS[d.kind];
@@ -1290,21 +1340,78 @@ export function CanvasView({
           const maxRange = Math.max(...maxVals) - Math.min(...maxVals);
           const minRange = Math.max(...minVals) - Math.min(...minVals);
           const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
-          const firstMax = maxVals[0] ?? 0;
-          const firstMin = minVals[0] ?? 0;
-          const labelText = maxRange <= constTol && minRange <= constTol && Math.abs(firstMax - firstMin) > constTol
-            ? fmtRange(firstMin, firstMax, 1)
-            : Math.abs(peakVal) < 1e-9
-              ? fmtInt(0)
-              : fmt(peakVal, 1);
-          candidates.push(fixedDiagramLabel(pa, pb, perp, base, peakVal, d.max, ampMax, labelText, color));
+          if (maxRange <= constTol && minRange <= constTol) {
+            const midMax = maxVals[0];
+            const midMin = minVals[0];
+            const midVal = Math.abs(midMax) >= Math.abs(midMin) ? midMax : midMin;
+            const labelText = Math.abs(midMax - midMin) <= constTol
+              ? Math.abs(midVal) < 1e-9
+                ? fmtInt(0)
+                : fmt(midVal, 1)
+              : fmtRange(midMin, midMax, 1);
+            candidates.push(fixedDiagramLabel(pa, pb, perp, base, midVal, d.max, ampMax, labelText, color, {
+              t: 0.5,
+              element: em.element,
+              stationX: em.length / 2,
+              position: 'mid',
+              value: midVal,
+            }));
+            continue;
+          }
+          const addCandidate = (
+            idx: number,
+            value: number,
+            priority: number,
+            along: 'start' | 'end' | 'none',
+            node: number | null,
+          ) => {
+            if (Math.abs(value) < 1e-9) return;
+            const station = em.stations[idx];
+            candidates.push(fixedDiagramLabel(pa, pb, perp, base, value, d.max, ampMax, fmt(value, 1), color, {
+              t: station.x / em.length,
+              end: along,
+              element: em.element,
+              stationX: station.x,
+              position: along === 'start' ? 'start' : along === 'end' ? 'end' : 'interior',
+              value,
+              node,
+              priority,
+            }));
+          };
+          const last = maxVals.length - 1;
+          const firstCrit = criticalValue(maxVals[0], minVals[0]);
+          const lastCrit = criticalValue(maxVals[last], minVals[last]);
+          addCandidate(0, firstCrit, 0, 'start', el.i);
+          addCandidate(last, lastCrit, 0, 'end', el.j);
+          if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakVal, 1, 'none', null);
+          if (
+            d.kind === 'moment' &&
+            spanVal > 1e-9 &&
+            spanIdx !== 0 &&
+            spanIdx !== last &&
+            spanIdx !== peakIdx &&
+            Math.abs(spanVal - peakVal) > 1e-9
+          ) {
+            addCandidate(spanIdx, spanVal, 2, 'none', null);
+          }
         }
-        const labels = candidates;
+        const labels = dedupeDiagramLabels(candidates);
         return (
           <g key={d.kind} className="diagram-layer">
             {paths}
             {labels.map((l, i) => (
-              <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
+              <text
+                key={`lbl-${i}`}
+                x={l.x}
+                y={l.y + 3.5}
+                textAnchor="middle"
+                className="diagram-label"
+                fill={l.color}
+                data-element={l.element}
+                data-station-x={l.stationX}
+                data-label-position={l.position}
+                data-value={l.value}
+              >
                 {l.text}
               </text>
             ))}
@@ -1330,10 +1437,20 @@ export function CanvasView({
         const valueOf = (s: { axial: number; shear: number; moment: number }) =>
           d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
         let peakVal = 0;
+        let peakIdx = 0;
+        let spanVal = 0;
+        let spanIdx = 0;
         for (let si = 0; si < member.stations.length; si += 1) {
           const s = member.stations[si];
           const value = valueOf(s);
-          if (Math.abs(value) > Math.abs(peakVal)) peakVal = value;
+          if (Math.abs(value) > Math.abs(peakVal)) {
+            peakVal = value;
+            peakIdx = si;
+          }
+          if (d.kind === 'moment' && s.moment > spanVal) {
+            spanVal = s.moment;
+            spanIdx = si;
+          }
         }
         const zeroTrussAxial = member.kind === 'truss' && d.kind === 'axial' && Math.abs(peakVal) < 1e-12;
         if (Math.abs(peakVal) < 1e-12 && !zeroTrussAxial) continue;
@@ -1366,26 +1483,77 @@ export function CanvasView({
             </g>,
           );
         }
-        candidates.push(
-          fixedDiagramLabel(
-            pa,
-            pb,
-            perp,
-            base,
-            peakVal,
-            d.max,
-            ampMax,
-            Math.abs(peakVal) < 1e-9 ? fmtInt(0) : fmt(peakVal, 1),
-            color,
-          ),
-        );
+        let minVal = Infinity;
+        let maxVal = -Infinity;
+        for (const s of member.stations) {
+          const value = valueOf(s);
+          minVal = Math.min(minVal, value);
+          maxVal = Math.max(maxVal, value);
+        }
+        const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
+        if (maxVal - minVal <= constTol) {
+          const midVal = (minVal + maxVal) / 2;
+          candidates.push(fixedDiagramLabel(pa, pb, perp, base, midVal, d.max, ampMax, Math.abs(midVal) < 1e-9 ? fmtInt(0) : fmt(midVal, 1), color, {
+            t: 0.5,
+            element: el.id,
+            stationX: member.length / 2,
+            position: 'mid',
+            value: midVal,
+          }));
+          continue;
+        }
+        const addCandidate = (
+          idx: number,
+          value: number,
+          priority: number,
+          along: 'start' | 'end' | 'none',
+          node: number | null,
+        ) => {
+          if (Math.abs(value) < 1e-9) return;
+          const station = member.stations[idx];
+          candidates.push(fixedDiagramLabel(pa, pb, perp, base, value, d.max, ampMax, fmt(value, 1), color, {
+            t: station.x / member.length,
+            end: along,
+            element: el.id,
+            stationX: station.x,
+            position: along === 'start' ? 'start' : along === 'end' ? 'end' : 'interior',
+            value,
+            node,
+            priority,
+          }));
+        };
+        const last = member.stations.length - 1;
+        addCandidate(0, valueOf(member.stations[0]), 0, 'start', el.i);
+        addCandidate(last, valueOf(member.stations[last]), 0, 'end', el.j);
+        if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakVal, 1, 'none', null);
+        if (
+          d.kind === 'moment' &&
+          spanVal > 1e-9 &&
+          spanIdx !== 0 &&
+          spanIdx !== last &&
+          spanIdx !== peakIdx &&
+          Math.abs(spanVal - peakVal) > 1e-9
+        ) {
+          addCandidate(spanIdx, spanVal, 2, 'none', null);
+        }
       }
-      const labels = candidates;
+      const labels = dedupeDiagramLabels(candidates);
       return (
         <g key={d.kind} className="diagram-layer">
           {paths}
           {labels.map((l, i) => (
-            <text key={`lbl-${i}`} x={l.x} y={l.y + 3.5} textAnchor="middle" className="diagram-label" fill={l.color}>
+            <text
+                key={`lbl-${i}`}
+                x={l.x}
+                y={l.y + 3.5}
+                textAnchor="middle"
+                className="diagram-label"
+                fill={l.color}
+                data-element={l.element}
+                data-station-x={l.stationX}
+                data-label-position={l.position}
+                data-value={l.value}
+              >
               {l.text}
             </text>
           ))}

@@ -144,9 +144,33 @@ check(
 );
 const refLabels = await page.locator('.diagram-label').allTextContents();
 check(
-  'fixed diagram labels show one critical value per member',
-  refLabels.length === 3 && ['−۲۰٫۸', '−۶۸٫۷'].every((label) => refLabels.includes(label)),
+  'important moment labels are all present',
+  ['−۱۴٫۲', '۵۷٫۹', '−۲۰٫۸', '−۶۸٫۷', '۴۶٫۹'].every((label) => refLabels.includes(label)),
   refLabels.join(' | '),
+);
+const locatedLabels = await page.locator('.diagram-label').evaluateAll((els) =>
+  els.map((el) => ({
+    text: el.textContent ?? '',
+    element: el.getAttribute('data-element'),
+    station: Number(el.getAttribute('data-station-x')),
+    position: el.getAttribute('data-label-position'),
+    value: Number(el.getAttribute('data-value')),
+  })),
+);
+const labelAt = (text, element, station) =>
+  locatedLabels.find((label) => label.text === text && label.element === String(element) && Math.abs(label.station - station) < 1e-6);
+const spanLabel = labelAt('۴۶٫۹', 2, 2.6010638297872335);
+check(
+  'diagram labels keep end and span values at their actual stations',
+  Boolean(
+    labelAt('−۱۴٫۲', 1, 0)?.position === 'start' &&
+      labelAt('۵۷٫۹', 3, 4)?.position === 'end' &&
+      labelAt('−۲۰٫۸', 2, 0)?.position === 'start' &&
+      labelAt('−۶۸٫۷', 2, 6)?.position === 'end' &&
+      spanLabel?.position === 'interior' &&
+      Math.abs(spanLabel.value - 46.8584749704048) < 1e-6,
+  ),
+  JSON.stringify(locatedLabels),
 );
 const labelCheck = await page.evaluate(() => {
   const boxOf = (el, inset = 0) => {
@@ -462,6 +486,25 @@ const envSmooth = await page.evaluate(() => {
   };
 });
 check('envelope diagram uses dense stations for smooth curves', envSmooth.count >= 2 && envSmooth.minSegments >= 100, JSON.stringify(envSmooth));
+const envLabelLocations = await page.locator('.diagram-label').evaluateAll((els) =>
+  els.map((el) => ({
+    text: el.textContent ?? '',
+    element: el.getAttribute('data-element'),
+    station: Number(el.getAttribute('data-station-x')),
+    position: el.getAttribute('data-label-position'),
+  })),
+);
+const envLabelAt = (text, element, station) =>
+  envLabelLocations.find((label) => label.text === text && label.element === String(element) && Math.abs(label.station - station) < 1e-6);
+check(
+  'envelope labels keep end and interior values at their actual stations',
+  Boolean(
+    envLabelAt('۷۳٫۷', 1, 0)?.position === 'start' &&
+      envLabelAt('۷۳٫۴', 3, 4)?.position === 'end' &&
+      envLabelAt('۱۲۰٫۲', 2, 3)?.position === 'interior',
+  ),
+  JSON.stringify(envLabelLocations),
+);
 const envButtons = await page.evaluate(() =>
   [...document.querySelectorAll('.hud-diagrams .diagram-btn')].map((b) => ({
     text: (b.textContent ?? '').trim(),
