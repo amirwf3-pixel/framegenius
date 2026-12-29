@@ -48,7 +48,7 @@
       "diff_fg_minus_pynite": -1.9515500326861e-12
     },
     {
-      "quantity": "Mspan |M| [kN·m]",
+      "quantity": "Mspan (FG sign) [kN·m]",
       "framegenius": 46.8584749704048,
       "pynite": 46.8584749704048,
       "diff_fg_minus_pynite": 0.0

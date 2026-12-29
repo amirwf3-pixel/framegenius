@@ -70,11 +70,12 @@ FrameGenius برای تحلیل خطی–الاستیک سازه‌های دوب
 | Ry4 [kN] | 67.978723 | 67.978723 | +2.84e-14 |
 | M4 [kN·m] | 57.896394 | 57.896394 | +1.63e-13 |
 | δmax [mm] | 1.394333 | 1.394333 | -1.95e-12 |
-| Mspan \|M\| [kN·m] | 46.858475 | 46.858475 | 0 |
-| Mspan raw sign [kN·m] | +46.858475 | -46.858475 | +93.716950 |
+| Mspan (FG sign) [kN·m] | +46.858475 | +46.858475 | 0 |
 | x(Mspan) [m] | 2.601064 | 2.601064 | -1.27e-08 |
 
-این مقادیر با مرجع‌های گرد‌شدهٔ `Rx1=1.64`، `Ry1=52.02`، `M1=14.23`، `Rx4=-31.64`، `Ry4=67.98`، `M4=57.90`، `δmax=1.39 mm` و `Mspan=46.86 kN·m` در `x=2.601 m` سازگارند. علامت خام `Mspan` در PyNite برای این جهت عضو برعکس قرارداد FrameGenius است (`−46.858474970` در برابر `+46.858474970 kN·m`)؛ قدر مطلق هر دو برابر است و اختلاف علامت خام (`+93.716949941 kN·m`) نیز در جدول و [گزارش راستی‌آزمایی](docs/verification/README.md) ثبت شده است.
+این مقادیر با مرجع‌های گرد‌شدهٔ `Rx1=1.64`، `Ry1=52.02`، `M1=14.23`، `Rx4=-31.64`، `Ry4=67.98`، `M4=57.90`، `δmax=1.39 mm` و `Mspan=46.86 kN·m` در `x=2.601 m` سازگارند.[^sign]
+
+[^sign]: برای عضو ۲، `Mspan_PyNite,FG = −Mspan_PyNite,raw`؛ مقدار خام `−46.858474970` به `+46.858474970 kN·m` تبدیل و اختلاف تبدیل‌شده `0` می‌شود. مقدار خام در JSON نگهداری شده است.
 
 ```bash
 python -m venv /tmp/framegenius-pynite
@@ -130,7 +131,7 @@ framegenius dxf examples/frame-combinations.json --source 1.2D+1.0L+1.6W --diagr
 framegenius dxf examples/frame-combinations.json --envelope --out out/envelope.dxf
 framegenius trace examples/portal-frame.json --source D
 
-python -m pytest -o addopts="" -q   # ۱۶۲ passed + ۱ skipped
+python -m pytest -o addopts="" -q   # ۱۶۳ تست pytest
 python -m mypy                      # ۱۲ فایل
 ```
 
@@ -177,7 +178,7 @@ print(trace.ndof, trace.equilibrium.ok)
 ```text
 framegenius/
 ├── src/framegenius/        هستهٔ پایتون: مدل، عنصر، حل‌کننده، I/O، گزارش، خروجی‌ها، CLI
-├── tests/                  ۱۶۲ passed + ۱ skipped pytest + mypy سخت‌گیرانه
+├── tests/                  ۱۶۳ تست pytest + mypy سخت‌گیرانه
 ├── examples/               ۱۱ مدل JSON نمونه
 ├── benchmarks/             ۱۵ فایل بنچمارک مشترک (مدل + انتظار)
 ├── web/

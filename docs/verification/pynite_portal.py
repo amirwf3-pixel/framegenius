@@ -203,9 +203,9 @@ def main() -> None:
     fg_delta = fg_result.summary.displacement
 
     # PyNite's local Mz sign is opposite to FrameGenius's sagging-positive
-    # convention for this member orientation.  Keep the raw values visible and
-    # compare the requested span moment as a magnitude, without changing either
-    # solver's output.
+    # convention for this member orientation.  Convert only the comparison
+    # value; retain the raw row and values in the JSON output.
+    pynite_span_fg = -pynite_span_signed
     rows = [
         ("Rx1 [kN]", fg_nodes[1].rx, float(pynite_nodes["1"].RxnFX[CASE])),
         ("Ry1 [kN]", fg_nodes[1].ry, float(pynite_nodes["1"].RxnFY[CASE])),
@@ -214,7 +214,7 @@ def main() -> None:
         ("Ry4 [kN]", fg_nodes[4].ry, float(pynite_nodes["4"].RxnFY[CASE])),
         ("M4 [kN·m]", fg_nodes[4].rm, float(pynite_nodes["4"].RxnMZ[CASE])),
         ("δmax [mm]", fg_delta.value * 1000.0, pynite_delta * 1000.0),
-        ("Mspan |M| [kN·m]", abs(fg_span.moment), abs(pynite_span_signed)),
+        ("Mspan (FG sign) [kN·m]", fg_span.moment, pynite_span_fg),
         ("Mspan raw sign [kN·m]", fg_span.moment, pynite_span_signed),
         ("x(Mspan) [m]", float(fg_span.x), pynite_span_x),
     ]
@@ -225,10 +225,11 @@ def main() -> None:
     print(f"PyNiteFEA {pynite_version} · FrameGenius · units: kN, m")
     print("Reference (rounded): Rx1=1.64, Ry1=52.02, M1=14.23, Rx4=-31.64, Ry4=67.98, M4=57.90")
     print("Reference (rounded): δmax=1.39 mm, Mspan=46.86 kN·m at x=2.601 m")
-    print("Diff = FrameGenius − PyNite. Mspan magnitude and raw sign are both shown.")
+    print("Diff = FrameGenius − PyNite. PyNite Mspan is converted to the FrameGenius sign; raw values remain in JSON.")
     print("| Quantity | FrameGenius | PyNite | Diff |")
     print("|---|---:|---:|---:|")
-    for label, fg_value, pynite_value in rows:
+    display_rows = [row for row in rows if row[0] != "Mspan raw sign [kN·m]"]
+    for label, fg_value, pynite_value in display_rows:
         difference = fg_value - pynite_value
         difference_text = (
             "0"

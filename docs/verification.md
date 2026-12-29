@@ -151,7 +151,7 @@
 ```bash
 # پایتون
 pip install -e ".[dev]"
-python -m pytest -q      # ۱۶۲ passed + ۱ skipped
+python -m pytest -q      # ۱۶۳ تست pytest
 python -m mypy           # بدون خطا
 
 # وب
