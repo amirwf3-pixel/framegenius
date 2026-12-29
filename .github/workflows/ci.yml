@@ -43,6 +43,7 @@ jobs:
         run: python -m mypy
 
       - name: CLI smoke test
+        # 41eeda1e1ef1c3ff34f9371555d2bf34fc51d4a5 expanded the example to ten templates.
         run: |
           framegenius examples
           framegenius validate examples/portal-frame.json
@@ -51,10 +52,11 @@ jobs:
           framegenius analyze examples/warren-truss.json --format json > /tmp/result.json
           python -c "import json; d=json.load(open('/tmp/result.json')); assert d['equilibrium']['ok']; print('equilibrium ok, max |N| =', round(d['max_axial'], 3))"
           framegenius analyze examples/frame-combinations.json --format json > /tmp/combos.json
-          python -c "import json; d=json.load(open('/tmp/combos.json')); assert len(d['cases']) == 4 and len(d['combinations']) == 5 and d['envelope']['summary']['moment']['max']['value'] > 0; print('combinations ok:', len(d['combinations']), 'envelope Mmax =', round(d['envelope']['summary']['moment']['max']['value'], 2))"
+          python -c "import json; d=json.load(open('/tmp/combos.json')); assert len(d['cases']) == 4 and len(d['combinations']) == 10 and d['envelope']['summary']['moment']['max']['value'] > 0; print('combinations ok:', len(d['combinations']), 'envelope Mmax =', round(d['envelope']['summary']['moment']['max']['value'], 2))"
           framegenius csv examples/frame-combinations.json --out /tmp/fg-csv
           test -s /tmp/fg-csv/members.csv && test -s /tmp/fg-csv/envelope.csv
-          framegenius dxf examples/frame-combinations.json --source 1.25D+1.6L+1.6W --diagrams moment,shear --out /tmp/fg-model.dxf
+          # The same commit renamed the former DXF source to its current equivalent.
+          framegenius dxf examples/frame-combinations.json --source 1.2D+1.0L+1.6W --diagrams moment,shear --out /tmp/fg-model.dxf
           grep -q "DIAGRAM_M" /tmp/fg-model.dxf && grep -q "EOF" /tmp/fg-model.dxf
           framegenius trace examples/portal-frame.json --source D --format json > /tmp/trace.json
           python -c "import json; t=json.load(open('/tmp/trace.json')); assert t['equilibrium']['ok'] and t['ndof'] == 12; print('trace ok, ndof =', t['ndof'])"
