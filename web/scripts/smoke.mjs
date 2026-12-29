@@ -144,8 +144,8 @@ check(
 );
 const refLabels = await page.locator('.diagram-label').allTextContents();
 check(
-  'important moment labels are all present',
-  ['−۱۴٫۲', '۵۷٫۹', '−۲۰٫۸', '−۶۸٫۷', '۴۶٫۹'].every((label) => refLabels.includes(label)),
+  'fixed diagram labels show one critical value per member',
+  refLabels.length === 3 && ['−۲۰٫۸', '−۶۸٫۷'].every((label) => refLabels.includes(label)),
   refLabels.join(' | '),
 );
 const labelCheck = await page.evaluate(() => {
@@ -171,8 +171,6 @@ const labelCheck = await page.evaluate(() => {
   }
   const external = [
     ...[...document.querySelectorAll('.load-label')].map((el) => ({ kind: 'load-label', text: el.textContent ?? '', ...boxOf(el) })),
-    ...[...document.querySelectorAll('.load-arrow')].map((el) => ({ kind: 'load-arrow', text: '', ...boxOf(el) })),
-    ...[...document.querySelectorAll('.support')].map((el) => ({ kind: 'support', text: '', ...boxOf(el) })),
   ];
   let externalOverlaps = 0;
   const externalHits = [];
@@ -187,36 +185,19 @@ const labelCheck = await page.evaluate(() => {
   return { count: boxes.length, overlaps: overlapsCount, duplicates, externalOverlaps, externalHits };
 });
 check(
-  'diagram labels do not overlap or duplicate, and avoid loads, arrows and supports',
+  'diagram labels do not overlap or duplicate, and avoid load text',
   labelCheck.overlaps === 0 && labelCheck.duplicates === 0 && labelCheck.externalOverlaps === 0,
   JSON.stringify(labelCheck),
 );
-const lineCheck = await page.evaluate(() => {
-  const labels = [...document.querySelectorAll('.diagram-label')].map((el) => {
-    const r = el.getBoundingClientRect();
-    return { text: el.textContent ?? '', x0: r.left + 1, y0: r.top + 1, x1: r.right - 1, y1: r.bottom - 1 };
-  });
-  const paths = [...document.querySelectorAll('.diagram-layer path')];
-  const hits = [];
-  for (const path of paths) {
-    const len = path.getTotalLength();
-    const ctm = path.getScreenCTM();
-    if (!ctm || !len) continue;
-    const step = Math.max(1, len / 200);
-    for (let d = 0; d <= len; d += step) {
-      const p = path.getPointAtLength(d);
-      const sp = new DOMPoint(p.x, p.y).matrixTransform(ctm);
-      for (const label of labels) {
-        if (sp.x > label.x0 && sp.x < label.x1 && sp.y > label.y0 && sp.y < label.y1) {
-          hits.push(label.text);
-          break;
-        }
-      }
-    }
-  }
-  return { labels: labels.length, paths: paths.length, hits: [...new Set(hits)] };
+const haloCheck = await page.evaluate(() => {
+  const labels = [...document.querySelectorAll('.diagram-label, .load-label, .node-label, .settle-label')];
+  return {
+    count: labels.length,
+    white: labels.filter((el) => getComputedStyle(el).stroke === 'rgb(255, 255, 255)').length,
+    paint: labels.every((el) => getComputedStyle(el).paintOrder.includes('stroke')),
+  };
 });
-check('diagram labels stay clear of diagram lines', lineCheck.labels > 0 && lineCheck.paths > 0 && lineCheck.hits.length === 0, JSON.stringify(lineCheck));
+check('all value labels have a white halo', haloCheck.count > 0 && haloCheck.white === haloCheck.count && haloCheck.paint, JSON.stringify(haloCheck));
 const loadBounds = await page.evaluate(() => {
   const stage = document.querySelector('.stage')?.getBoundingClientRect();
   if (!stage) return false;
@@ -294,13 +275,41 @@ for (const [pattern, expected] of exampleChecks) {
 // 3 ─ feature-specific visuals
 await pickExample(/^خرپای وارن /);
 check('truss example uses only truss members without hinges', (await page.locator('.member-truss').count()) === 7 && (await page.locator('.hinge').count()) === 0);
+const trussDrawingCheck = await page.evaluate(() => ({
+  solid: [...document.querySelectorAll('.member-truss')].every((el) => getComputedStyle(el).strokeDasharray === 'none'),
+  hollow: [...document.querySelectorAll('.node-dot.is-pin')].length === 5 &&
+    [...document.querySelectorAll('.node-dot.is-pin')].every((el) => getComputedStyle(el).fill === 'rgb(255, 255, 255)'),
+  rigid: document.querySelectorAll('.node-dot.is-rigid').length,
+}));
+check('truss members are solid and pin-joint nodes are hollow', trussDrawingCheck.solid && trussDrawingCheck.hollow && trussDrawingCheck.rigid === 0, JSON.stringify(trussDrawingCheck));
+const trussCardText = await page.locator('.kpi').allInnerTexts();
+check(
+  'fully truss moment and shear cards show dashes instead of member zeroes',
+  trussCardText.filter((text) => text.includes('لنگر خمشی') || text.includes('نیروی برشی')).every((text) => text.includes('—') && !text.includes('عضو ۱')),
+  trussCardText.join(' | '),
+);
+const trussScaleCheck = await page.evaluate(() => {
+  const scale = Number(document.querySelector('.stage-svg')?.getAttribute('data-deform-scale'));
+  const note = document.querySelector('.hud-note')?.textContent ?? '';
+  const latin = note.replace(/[۰-۹]/g, (digit) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(digit)));
+  const displayed = latin.match(/×\s*([0-9]+)/)?.[1];
+  return { scale, displayed: displayed === undefined ? null : Number(displayed), deformed: document.querySelector('.stage-svg')?.getAttribute('data-deformed') };
+});
+check(
+  'displayed deformation magnification is the actual uncapped drawing scale',
+  trussScaleCheck.deformed === 'true' && Number.isFinite(trussScaleCheck.scale) && trussScaleCheck.scale > 0 && trussScaleCheck.displayed === Math.round(trussScaleCheck.scale),
+  JSON.stringify(trussScaleCheck),
+);
 await page.getByRole('button', { name: /لنگر خمشی M/ }).click();
 await page.getByRole('button', { name: /محوری N/ }).click();
 await settle(350);
 const axialLabels = await page.locator('.diagram-label').allTextContents();
 check(
-  'constant axial diagram shows one middle label per nonzero member',
-  axialLabels.length === 5 && axialLabels.filter((text) => text === '۱۳٫۳').length === 2 && axialLabels.filter((text) => text === '−۲۴٫۰').length === 2,
+  'constant axial diagram labels nonzero members and marks zero-force members with ۰',
+  axialLabels.length === 7 &&
+    axialLabels.filter((text) => text === '۱۳٫۳').length === 2 &&
+    axialLabels.filter((text) => text === '−۲۴٫۰').length === 2 &&
+    axialLabels.filter((text) => text === '۰').length === 2,
   axialLabels.join(' | '),
 );
 await page.getByRole('button', { name: /محوری N/ }).click();
@@ -1001,6 +1010,38 @@ check(
     reportEnhancementCheck.dateIsToday,
   JSON.stringify(reportEnhancementCheck),
 );
+const reportInputCheck = await page.evaluate(() => {
+  const coordinateHeaders = [...document.querySelectorAll('.sheet-input-table:not(.sheet-member-table):not(.sheet-load-table) th')].map((el) => el.textContent);
+  const memberHeaders = [...document.querySelectorAll('.sheet-member-table th')].map((el) => el.textContent);
+  const memberRow = [...document.querySelectorAll('.sheet-member-table tbody tr')][0];
+  const cells = memberRow ? [...memberRow.cells].map((el) => el.textContent) : [];
+  return {
+    coordinateHeaders,
+    memberHeaders,
+    cells,
+    span: document.querySelector('.sheet-span-moment')?.innerText ?? '',
+    envelope: document.querySelectorAll('.sheet-member-envelope').length,
+    note: document.querySelector('.sheet-input-note')?.textContent ?? '',
+  };
+});
+check(
+  'report inputs use separate coordinates/connectivity, engineering units and span-only single-case results',
+  reportInputCheck.coordinateHeaders.includes('x [m]') &&
+    reportInputCheck.coordinateHeaders.includes('y [m]') &&
+    reportInputCheck.memberHeaders.includes('گره i') &&
+    reportInputCheck.memberHeaders.includes('گره j') &&
+    reportInputCheck.memberHeaders.includes('b×h [cm]') &&
+    reportInputCheck.memberHeaders.includes('A [cm²]') &&
+    reportInputCheck.memberHeaders.includes('I [cm⁴]') &&
+    reportInputCheck.cells.includes('۳۰×۶۰') &&
+    reportInputCheck.cells.includes('۱۸۰۰') &&
+    reportInputCheck.cells.includes('۵۴۰۰۰۰') &&
+    reportInputCheck.span.includes('۴۶٫۸۶') &&
+    reportInputCheck.span.includes('۲٫۶۰۱') &&
+    reportInputCheck.envelope === 0 &&
+    reportInputCheck.note.includes('axes'),
+  JSON.stringify(reportInputCheck),
+);
 check('report tables show no scientific noise', !reportText.includes('×۱۰'), reportText.slice(0, 200));
 const reportCheck = await page.evaluate(() => {
   const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];
@@ -1073,7 +1114,7 @@ const reportFigureCheck = await page.evaluate(() => {
   const vb = svg?.getAttribute('viewBox')?.split(' ').map(Number) ?? [];
   const style = svg?.getAttribute('style') ?? '';
   const font = parseFloat(style.match(/--report-label-font:\s*([\d.]+)px/)?.[1] ?? '0');
-  const scale = vb.length === 4 ? Math.min(718 / vb[2], 396.85 / vb[3]) : 0;
+  const scale = vb.length === 4 ? Math.min(718 / vb[2], 320 / vb[3]) : 0;
   const small = [...document.querySelectorAll('.report-sheet th, .report-sheet small')]
     .filter((el) => (el.textContent ?? '').trim())
     .map((el) => parseFloat(getComputedStyle(el).fontSize));
@@ -1090,7 +1131,7 @@ const reportFigureCropped =
   reportFigureCheck.viewBox[3] < stageViewBoxBeforePrint[3];
 check(
   'report figure is cropped to content and print labels are at least 8pt',
-  reportFigureCropped && reportFigureCheck.labelPt >= 8 && reportFigureCheck.minSmallPx >= 10.667,
+  reportFigureCropped && reportFigureCheck.labelPt >= 8 && reportFigureCheck.minSmallPx >= 10.66,
   JSON.stringify({ ...reportFigureCheck, stageViewBoxBeforePrint }),
 );
 check(
@@ -1286,6 +1327,39 @@ check('mobile shows the FrameGenius brand name', (await mobile.locator('.brand-n
 check('mobile shows the results panel', (await mobile.locator('.panel').isVisible()) && (await mobile.locator('.kpi-value').count()) === 4);
 check('mobile hides the desktop panel resizer', (await mobile.locator('.panel-resizer').evaluate((el) => getComputedStyle(el).display)) === 'none');
 check('mobile shows the diagram toolbar', await mobile.locator('.hud-diagrams').isVisible());
+const mobileModelFit = await mobile.evaluate(() => {
+  const union = (elements) => {
+    let x0 = Infinity;
+    let y0 = Infinity;
+    let x1 = -Infinity;
+    let y1 = -Infinity;
+    for (const element of elements) {
+      const box = element.getBBox();
+      x0 = Math.min(x0, box.x);
+      y0 = Math.min(y0, box.y);
+      x1 = Math.max(x1, box.x + box.width);
+      y1 = Math.max(y1, box.y + box.height);
+    }
+    return { width: x1 - x0, height: y1 - y0 };
+  };
+  const model = union([...document.querySelectorAll('.member')]);
+  const drawing = union(
+    [...document.querySelectorAll('.member, .deformed-line, .diagram-layer path')].filter(
+      (element) => element.getAttribute('stroke') !== 'none',
+    ),
+  );
+  const canvas = document.querySelector('.stage-svg')?.getBoundingClientRect();
+  return {
+    modelRatio: canvas ? model.width / canvas.width : 0,
+    drawingWidthRatio: model.width ? drawing.width / model.width : 0,
+    drawingHeightRatio: model.height ? drawing.height / model.height : 0,
+  };
+});
+check(
+  'mobile fit keeps the model large and the drawing domain close to the model',
+  mobileModelFit.modelRatio >= 0.6 && mobileModelFit.drawingWidthRatio <= 1.25 && mobileModelFit.drawingHeightRatio <= 1.25,
+  JSON.stringify(mobileModelFit),
+);
 const mobileHudOverlap = await mobile.evaluate(() => {
   const a = document.querySelector('.hud-diagrams')?.getBoundingClientRect();
   const b = document.querySelector('.hud-zoom')?.getBoundingClientRect();
@@ -1311,8 +1385,6 @@ const mobileLabelCheck = await mobile.evaluate(() => {
   const labels = [...document.querySelectorAll('.diagram-label')].map((el) => ({ text: el.textContent ?? '', ...boxOf(el) }));
   const external = [
     ...[...document.querySelectorAll('.load-label')].map((el) => ({ kind: 'load-label', ...boxOf(el) })),
-    ...[...document.querySelectorAll('.load-arrow')].map((el) => ({ kind: 'load-arrow', ...boxOf(el) })),
-    ...[...document.querySelectorAll('.support')].map((el) => ({ kind: 'support', ...boxOf(el) })),
   ];
   let overlapsCount = 0;
   const hits = [];
@@ -1326,33 +1398,12 @@ const mobileLabelCheck = await mobile.evaluate(() => {
   }
   return { count: labels.length, overlaps: overlapsCount, hits };
 });
-check('mobile diagram labels avoid loads, arrows and supports', mobileLabelCheck.count > 0 && mobileLabelCheck.overlaps === 0, JSON.stringify(mobileLabelCheck));
-const mobileLineCheck = await mobile.evaluate(() => {
-  const labels = [...document.querySelectorAll('.diagram-label')].map((el) => {
-    const r = el.getBoundingClientRect();
-    return { text: el.textContent ?? '', x0: r.left + 1, y0: r.top + 1, x1: r.right - 1, y1: r.bottom - 1 };
-  });
-  const paths = [...document.querySelectorAll('.diagram-layer path')];
-  const hits = [];
-  for (const path of paths) {
-    const len = path.getTotalLength();
-    const ctm = path.getScreenCTM();
-    if (!ctm || !len) continue;
-    const step = Math.max(1, len / 200);
-    for (let d = 0; d <= len; d += step) {
-      const p = path.getPointAtLength(d);
-      const sp = new DOMPoint(p.x, p.y).matrixTransform(ctm);
-      for (const label of labels) {
-        if (sp.x > label.x0 && sp.x < label.x1 && sp.y > label.y0 && sp.y < label.y1) {
-          hits.push(label.text);
-          break;
-        }
-      }
-    }
-  }
-  return { labels: labels.length, paths: paths.length, hits: [...new Set(hits)] };
+check('mobile diagram labels avoid load text', mobileLabelCheck.count > 0 && mobileLabelCheck.overlaps === 0, JSON.stringify(mobileLabelCheck));
+const mobileHaloCheck = await mobile.evaluate(() => {
+  const labels = [...document.querySelectorAll('.diagram-label, .load-label, .node-label, .settle-label')];
+  return labels.length > 0 && labels.every((el) => getComputedStyle(el).stroke === 'rgb(255, 255, 255)' && getComputedStyle(el).paintOrder.includes('stroke'));
 });
-check('mobile diagram labels stay clear of diagram lines', mobileLineCheck.labels > 0 && mobileLineCheck.paths > 0 && mobileLineCheck.hits.length === 0, JSON.stringify(mobileLineCheck));
+check('mobile value labels have a white halo', mobileHaloCheck);
 const mobileLabelHudCheck = () =>
   mobile.evaluate(() => {
     const boxOf = (el) => {

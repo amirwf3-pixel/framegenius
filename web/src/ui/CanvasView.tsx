@@ -93,125 +93,34 @@ interface LabelSeed {
   h: number;
 }
 
-interface DiagramLabel {
-  x: number;
-  y: number;
-  text: string;
-  color: string;
-}
-
-const LABEL_OFFSETS: Array<[number, number]> = [
-  [0, 0],
-  [0, -14],
-  [0, 14],
-  [-16, 0],
-  [16, 0],
-  [-16, -14],
-  [16, -14],
-  [-16, 14],
-  [16, 14],
-  [0, -28],
-  [0, 28],
-  [-30, 0],
-  [30, 0],
-  [-30, -14],
-  [30, -14],
-  [-30, 14],
-  [30, 14],
-  [0, -42],
-  [0, 42],
-  [-44, 0],
-  [44, 0],
-  [-44, -14],
-  [44, -14],
-  [-44, 14],
-  [44, 14],
-  [-30, -28],
-  [30, -28],
-  [-30, 28],
-  [30, 28],
-  [-16, -28],
-  [16, -28],
-  [-16, 28],
-  [16, 28],
-  [0, -56],
-  [0, 56],
-  [-58, 0],
-  [58, 0],
-  [-58, -28],
-  [58, -28],
-  [-58, 28],
-  [58, 28],
-  [0, -70],
-  [0, 70],
-  [-72, 0],
-  [72, 0],
-  [-72, -28],
-  [72, -28],
-  [-72, 28],
-  [72, 28],
-  [0, -84],
-  [0, 84],
-  [-86, 0],
-  [86, 0],
-  [-100, 0],
-  [100, 0],
-];
-
 function overlapArea(a: LabelSeed, b: LabelSeed): number {
   const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
   const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
   return w > 0 && h > 0 ? w * h : 0;
 }
 
-function placeDiagramLabels(
-  candidates: LabelCandidate[],
-  size: { w: number; h: number },
-  seeds: LabelSeed[],
-  softSeeds: LabelSeed[] = [],
-  maxLabels = 120,
-): DiagramLabel[] {
-  const placed = [...seeds];
-  const placedTexts: Array<{ x: number; y: number; text: string; node?: number | null }> = [];
-  const out: DiagramLabel[] = [];
-  const sorted = [...candidates].sort((a, b) => a.priority - b.priority);
-  for (const candidate of sorted) {
-    if (out.length >= maxLabels) break;
-    const w = candidate.text.length * 6.2 + 8;
-    const h = 16;
-    let chosen: { x: number; y: number } | null = null;
-    let fallback: { x: number; y: number; hard: number; total: number } | null = null;
-    for (const [dx, dy] of LABEL_OFFSETS) {
-      const cx = clamp(candidate.x + dx, w / 2 + 4, size.w - w / 2 - 4);
-      const cy = clamp(candidate.y + dy, 10, size.h - 10);
-      if (
-        placedTexts.some(
-          (p) =>
-            p.text === candidate.text &&
-            ((candidate.node != null && p.node === candidate.node) || Math.hypot(p.x - cx, p.y - cy) < 18),
-        )
-      ) {
-        continue;
-      }
-      const box = { x: cx - w / 2, y: cy - 8, w, h };
-      const hard = placed.reduce((sum, p) => sum + overlapArea(box, p), 0);
-      const soft = softSeeds.reduce((sum, p) => sum + overlapArea(box, p), 0);
-      if (hard === 0 && soft === 0) {
-        chosen = { x: cx, y: cy };
-        break;
-      }
-      const total = hard + soft;
-      if (!fallback || hard < fallback.hard || (hard === fallback.hard && total < fallback.total)) {
-        fallback = { x: cx, y: cy, hard, total };
-      }
-    }
-    if (!chosen && fallback) chosen = { x: fallback.x, y: fallback.y };
-    if (!chosen) continue;
-    placed.push({ x: chosen.x - w / 2, y: chosen.y - 8, w, h });
-    placedTexts.push({ x: chosen.x, y: chosen.y, text: candidate.text, node: candidate.node });
-    out.push({ x: chosen.x, y: chosen.y, text: candidate.text, color: candidate.color });
-  }
-  return out;
+function fixedDiagramLabel(
+  pa: P,
+  pb: P,
+  perp: P,
+  base: number,
+  value: number,
+  max: number,
+  ampMax: number,
+  text: string,
+  color: string,
+): LabelCandidate {
+  const ord = base + (value / max) * ampMax;
+  const side = ord >= base ? 1 : -1;
+  const labelOrd = ord + side * 12;
+  return {
+    x: (pa.x + pb.x) / 2 + perp.x * labelOrd,
+    y: (pa.y + pb.y) / 2 + perp.y * labelOrd,
+    text,
+    color,
+    priority: 0,
+    node: null,
+  };
 }
 
 function localEndForces(member: MemberResult): number[] {
@@ -574,19 +483,8 @@ export function CanvasView({
         }
       }
     }
-    if (diagram.loads) {
-      if (compact) {
-        left += 18;
-        right += 18;
-        top += 50;
-        bottom += 18;
-      } else {
-        left += 34;
-        right += 34;
-        top += 34;
-        bottom += 34;
-      }
-    }
+    // Load arrows and labels are already included in the fit-content bbox;
+    // reserving another fixed load margin would needlessly shrink the model.
     const availW = Math.max(60, size.w - left - right);
     const availH = Math.max(60, size.h - top - bottom);
     const zoom = clamp(Math.min(availW / box.width, availH / box.height), 10, 160);
@@ -630,8 +528,9 @@ export function CanvasView({
 
   useEffect(() => {
     fit();
+    // Re-fit after the responsive HUD layout and its measurements settle.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey]);
+  }, [fitKey, compact, size.w, size.h]);
 
   useEffect(() => {
     if (!didInitialFit.current && size.w > 50 && size.h > 50) {
@@ -688,6 +587,12 @@ export function CanvasView({
     ],
     [size.w, size.h, view],
   );
+
+  const modelBox = useMemo(() => bbox(model), [model]);
+  // Diagram and deformation amplitudes are screen-space annotations. On a
+  // small canvas they must shrink with the model instead of forcing the fit
+  // to zoom out until the model becomes unreadable.
+  const modelScreenSpan = modelBox ? Math.max(modelBox.width, modelBox.height) * view.zoom : 0;
 
   const hitNode = (sx: number, sy: number): number | null => {
     let best: number | null = null;
@@ -1308,139 +1213,23 @@ export function CanvasView({
     return active;
   }, [diagram, envelope, result, viewSource]);
 
-  const diagramLineSeeds = useMemo<LabelSeed[]>(() => {
-    const seeds: LabelSeed[] = [];
-    const addSegment = (x1: number, y1: number, x2: number, y2: number, pad = 3) => {
-      seeds.push({
-        x: Math.min(x1, x2) - pad,
-        y: Math.min(y1, y2) - pad,
-        w: Math.abs(x2 - x1) + pad * 2,
-        h: Math.abs(y2 - y1) + pad * 2,
-      });
-    };
-    const addPolyline = (points: P[], maxSegments = 8) => {
-      if (points.length < 2) return;
-      const segments = Math.min(maxSegments, points.length - 1);
-      for (let s = 0; s < segments; s += 1) {
-        const i0 = Math.floor((s * (points.length - 1)) / segments);
-        const i1 = Math.floor(((s + 1) * (points.length - 1)) / segments);
-        if (i1 > i0) addSegment(points[i0].x, points[i0].y, points[i1].x, points[i1].y);
-      }
-    };
-    const activeDiagrams = activeDiagramKinds;
-    if (activeDiagrams.length === 0) return seeds;
-    const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
-    const diagramGap = 26;
-    const showEnvelope = envelope !== null && viewSource === 'envelope';
-    if (showEnvelope && envelope) {
-      const displayEnvelope = full ? envelopeDisplayMembers(full, 121) : null;
-      activeDiagrams.forEach((d, di) => {
-        const base = di * (ampMax + diagramGap);
-        for (let memberIndex = 0; memberIndex < envelope.members.length; memberIndex += 1) {
-          const em = envelope.members[memberIndex];
-          const displayEm = displayEnvelope?.[memberIndex] ?? em;
-          const el = elementsById.get(em.element);
-          if (!el) continue;
-          const a = nodesById.get(el.i);
-          const b = nodesById.get(el.j);
-          if (!a || !b) continue;
-          const pa = toS(a.x, a.y);
-          const pb = toS(b.x, b.y);
-          const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-          const perp = { x: -(pb.y - pa.y) / len, y: (pb.x - pa.x) / len };
-          const maxPts: P[] = [];
-          const minPts: P[] = [];
-          for (const s of displayEm.stations) {
-            const t = s.x / em.length;
-            const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
-            const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
-            const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
-            const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
-            maxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
-            minPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
-          }
-          addPolyline(maxPts);
-          addPolyline(minPts);
-        }
-      });
-      return seeds;
-    }
-    if (!result) return seeds;
-    activeDiagrams.forEach((d, di) => {
-      const base = di * (ampMax + diagramGap);
-      for (const member of result.members) {
-        if (member.kind === 'truss' && d.kind !== 'axial') continue;
-        const el = elementsById.get(member.element);
-        if (!el) continue;
-        const a = nodesById.get(el.i);
-        const b = nodesById.get(el.j);
-        if (!a || !b) continue;
-        const pa = toS(a.x, a.y);
-        const pb = toS(b.x, b.y);
-        const perp = { x: Math.sin(member.angle), y: Math.cos(member.angle) };
-        const valueOf = (s: { axial: number; shear: number; moment: number }) =>
-          d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
-        const pts = member.stations.map((s) => {
-          const t = s.x / member.length;
-          const ord = base + (valueOf(s) / d.max) * ampMax;
-          return {
-            x: pa.x + (pb.x - pa.x) * t + perp.x * ord,
-            y: pa.y + (pb.y - pa.y) * t + perp.y * ord,
-          };
-        });
-        const baseA = { x: pa.x + perp.x * base, y: pa.y + perp.y * base };
-        const baseB = { x: pb.x + perp.x * base, y: pb.y + perp.y * base };
-        if (base > 0) addSegment(baseA.x, baseA.y, baseB.x, baseB.y);
-        addPolyline(pts);
-      }
-    });
-    return seeds;
-  }, [activeDiagramKinds, elementsById, envelope, full, nodesById, result, toS, viewSource]);
-
-  const labelSeeds = useMemo(() => {
-    const hard: LabelSeed[] = [...loadLayout.seeds, ...hudRects];
-    const soft: LabelSeed[] = [...diagramLineSeeds];
-    for (const n of model.nodes) {
-      const p = toS(n.x, n.y);
-      soft.push({ x: p.x + 7, y: p.y - 20, w: 16, h: 14 });
-    }
-    for (const el of model.elements) {
-      const a = nodesById.get(el.i);
-      const b = nodesById.get(el.j);
-      if (!a || !b) continue;
-      const pa = toS(a.x, a.y);
-      const pb = toS(b.x, b.y);
-      const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-      const ux = (pb.x - pa.x) / len;
-      const uy = (pb.y - pa.y) / len;
-      const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-      const lp = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
-      soft.push({ x: lp.x - 12, y: lp.y - 10, w: 24, h: 18 });
-    }
-    for (const sup of model.supports) {
-      const n = nodesById.get(sup.node);
-      if (!n) continue;
-      const p = toS(n.x, n.y);
-      const horizontalRoller = sup.ux && !sup.uy;
-      hard.push({
-        x: horizontalRoller ? p.x - 34 : p.x - 22,
-        y: p.y - 8,
-        w: horizontalRoller ? 56 : 44,
-        h: 38,
-      });
-      if (Math.abs(sup.angle ?? 0) > 1e-9) hard.push({ x: p.x - 34, y: p.y - 34, w: 68, h: 68 });
-      if ((sup.settle_ux ?? 0) !== 0 || (sup.settle_uy ?? 0) !== 0 || (sup.settle_rz ?? 0) !== 0) {
-        hard.push({ x: p.x + 10, y: p.y - 14, w: 90, h: 40 });
-      }
-    }
-    return { hard, soft };
-  }, [diagramLineSeeds, hudRects, loadLayout.seeds, model.elements, model.nodes, model.supports, nodesById, toS]);
+  const diagramAmpMax = (() => {
+    const count = activeDiagramKinds.length;
+    const standard = count <= 1 ? 54 : count === 2 ? 36 : 28;
+    if (!compact) return standard;
+    const factor = count <= 1 ? 0.075 : count === 2 ? 0.04 : 0.025;
+    return Math.min(standard, Math.max(4, modelScreenSpan * factor));
+  })();
+  const diagramGap = (() => {
+    if (!compact || activeDiagramKinds.length <= 1) return 26;
+    const factor = activeDiagramKinds.length === 2 ? 0.02 : 0.015;
+    return Math.min(26, Math.max(4, modelScreenSpan * factor));
+  })();
 
   const diagramNodes = useMemo(() => {
     const showEnvelope = envelope !== null && viewSource === 'envelope';
     const activeDiagrams = activeDiagramKinds;
-    const ampMax = activeDiagrams.length <= 1 ? 54 : activeDiagrams.length === 2 ? 36 : 28;
-    const diagramGap = 26;
+    const ampMax = diagramAmpMax;
 
     if (showEnvelope && envelope) {
       const displayEnvelope = full ? envelopeDisplayMembers(full, 121) : null;
@@ -1460,36 +1249,16 @@ export function CanvasView({
           const pb = toS(b.x, b.y);
           const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
           const perp = { x: -(pb.y - pa.y) / len, y: (pb.x - pa.x) / len };
-          const dir = { x: (pb.x - pa.x) / len, y: (pb.y - pa.y) / len };
-          const maxPts: P[] = [];
-          const minPts: P[] = [];
           const maxVals: number[] = [];
           const minVals: number[] = [];
           let peakVal = 0;
-          let peakIdx = 0;
-          let peakWhich: 'max' | 'min' = 'max';
-          let spanVal = 0;
-          let spanIdx = 0;
           for (const s of em.stations) {
-            const t = s.x / em.length;
-            const bx = pa.x + (pb.x - pa.x) * t + perp.x * base;
-            const by = pa.y + (pb.y - pa.y) * t + perp.y * base;
             const vmax = d.kind === 'moment' ? s.momentMax : d.kind === 'shear' ? s.shearMax : s.axialMax;
             const vmin = d.kind === 'moment' ? s.momentMin : d.kind === 'shear' ? s.shearMin : s.axialMin;
             maxVals.push(vmax);
             minVals.push(vmin);
-            maxPts.push({ x: bx + perp.x * (vmax / d.max) * ampMax, y: by + perp.y * (vmax / d.max) * ampMax });
-            minPts.push({ x: bx + perp.x * (vmin / d.max) * ampMax, y: by + perp.y * (vmin / d.max) * ampMax });
             const crit = criticalValue(vmax, vmin);
-            if (Math.abs(crit) > Math.abs(peakVal)) {
-              peakVal = crit;
-              peakIdx = maxVals.length - 1;
-              peakWhich = Math.abs(vmin) > Math.abs(vmax) ? 'min' : 'max';
-            }
-            if (d.kind === 'moment' && s.momentMax > spanVal) {
-              spanVal = s.momentMax;
-              spanIdx = maxVals.length - 1;
-            }
+            if (Math.abs(crit) > Math.abs(peakVal)) peakVal = crit;
           }
           if (Math.abs(peakVal) < 1e-12) continue;
           const color = DIAGRAM_COLORS[d.kind];
@@ -1521,65 +1290,16 @@ export function CanvasView({
           const maxRange = Math.max(...maxVals) - Math.min(...maxVals);
           const minRange = Math.max(...minVals) - Math.min(...minVals);
           const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
-          if (maxRange <= constTol && minRange <= constTol) {
-            const midMax = maxVals[0];
-            const midMin = minVals[0];
-            const midVal = Math.abs(midMax) >= Math.abs(midMin) ? midMax : midMin;
-            const ord = base + (midVal / d.max) * ampMax;
-            const side = ord >= base ? 1 : -1;
-            const midP = { x: (pa.x + pb.x) / 2 + perp.x * ord, y: (pa.y + pb.y) / 2 + perp.y * ord };
-            candidates.push({
-              x: midP.x + perp.x * side * 10,
-              y: midP.y + perp.y * side * 10,
-              text: Math.abs(midMax - midMin) <= constTol ? fmt(midMax, 1) : fmtRange(midMin, midMax, 1),
-              color,
-              priority: 0,
-              node: null,
-            });
-            continue;
-          }
-          const addCandidate = (
-            idx: number,
-            which: 'max' | 'min',
-            value: number,
-            priority: number,
-            along: 'start' | 'end' | 'none',
-            node: number | null,
-          ) => {
-            if (Math.abs(value) < 1e-9) return;
-            const p = which === 'max' ? maxPts[idx] : minPts[idx];
-            const ord = base + (value / d.max) * ampMax;
-            const side = ord >= base ? 1 : -1;
-            const shift = along === 'start' ? -8 : along === 'end' ? 8 : 0;
-            candidates.push({
-              x: p.x + perp.x * side * 10 + dir.x * shift,
-              y: p.y + perp.y * side * 10 + dir.y * shift,
-              text: fmt(value, 1),
-              color,
-              priority,
-              node,
-            });
-          };
-          const last = maxVals.length - 1;
-          const firstCrit = criticalValue(maxVals[0], minVals[0]);
-          const firstWhich = Math.abs(minVals[0]) > Math.abs(maxVals[0]) ? 'min' : 'max';
-          const lastCrit = criticalValue(maxVals[last], minVals[last]);
-          const lastWhich = Math.abs(minVals[last]) > Math.abs(maxVals[last]) ? 'min' : 'max';
-          addCandidate(0, firstWhich, firstCrit, 0, 'start', el.i);
-          addCandidate(last, lastWhich, lastCrit, 0, 'end', el.j);
-          if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakWhich, peakVal, 1, 'none', null);
-          if (
-            d.kind === 'moment' &&
-            spanVal > 1e-9 &&
-            spanIdx !== 0 &&
-            spanIdx !== last &&
-            spanIdx !== peakIdx &&
-            Math.abs(spanVal - peakVal) > 1e-9
-          ) {
-            addCandidate(spanIdx, 'max', spanVal, 2, 'none', null);
-          }
+          const firstMax = maxVals[0] ?? 0;
+          const firstMin = minVals[0] ?? 0;
+          const labelText = maxRange <= constTol && minRange <= constTol && Math.abs(firstMax - firstMin) > constTol
+            ? fmtRange(firstMin, firstMax, 1)
+            : Math.abs(peakVal) < 1e-9
+              ? fmtInt(0)
+              : fmt(peakVal, 1);
+          candidates.push(fixedDiagramLabel(pa, pb, perp, base, peakVal, d.max, ampMax, labelText, color));
         }
-        const labels = placeDiagramLabels(candidates, size, labelSeeds.hard, labelSeeds.soft);
+        const labels = candidates;
         return (
           <g key={d.kind} className="diagram-layer">
             {paths}
@@ -1606,28 +1326,17 @@ export function CanvasView({
         if (!a || !b) continue;
         const pa = toS(a.x, a.y);
         const pb = toS(b.x, b.y);
-        const len = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1;
-        const dir = { x: (pb.x - pa.x) / len, y: (pb.y - pa.y) / len };
         const perp = { x: Math.sin(member.angle), y: Math.cos(member.angle) };
         const valueOf = (s: { axial: number; shear: number; moment: number }) =>
           d.kind === 'moment' ? s.moment : d.kind === 'shear' ? s.shear : s.axial;
         let peakVal = 0;
-        let peakIdx = 0;
-        let spanVal = 0;
-        let spanIdx = 0;
         for (let si = 0; si < member.stations.length; si += 1) {
           const s = member.stations[si];
           const value = valueOf(s);
-          if (Math.abs(value) > Math.abs(peakVal)) {
-            peakVal = value;
-            peakIdx = si;
-          }
-          if (d.kind === 'moment' && s.moment > spanVal) {
-            spanVal = s.moment;
-            spanIdx = si;
-          }
+          if (Math.abs(value) > Math.abs(peakVal)) peakVal = value;
         }
-        if (Math.abs(peakVal) < 1e-12) continue;
+        const zeroTrussAxial = member.kind === 'truss' && d.kind === 'axial' && Math.abs(peakVal) < 1e-12;
+        if (Math.abs(peakVal) < 1e-12 && !zeroTrussAxial) continue;
         const pts = member.stations.map((s) => {
           const t = s.x / member.length;
           const ord = base + (valueOf(s) / d.max) * ampMax;
@@ -1646,75 +1355,32 @@ export function CanvasView({
         ].join(' ');
         const curve = [`M ${baseA.x} ${baseA.y}`, ...pts.map((p) => `L ${p.x} ${p.y}`), `L ${baseB.x} ${baseB.y}`].join(' ');
         const color = DIAGRAM_COLORS[d.kind];
-        paths.push(
-          <g key={`${d.kind}-${member.element}`}>
-            {base > 0 ? (
-              <line x1={baseA.x} y1={baseA.y} x2={baseB.x} y2={baseB.y} stroke={color} strokeWidth={1} opacity={0.45} />
-            ) : null}
-            <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
-            <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
-          </g>,
+        if (!zeroTrussAxial) {
+          paths.push(
+            <g key={`${d.kind}-${member.element}`}>
+              {base > 0 ? (
+                <line x1={baseA.x} y1={baseA.y} x2={baseB.x} y2={baseB.y} stroke={color} strokeWidth={1} opacity={0.45} />
+              ) : null}
+              <path d={poly} fill={color} fillOpacity={0.14} stroke="none" />
+              <path d={curve} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" />
+            </g>,
+          );
+        }
+        candidates.push(
+          fixedDiagramLabel(
+            pa,
+            pb,
+            perp,
+            base,
+            peakVal,
+            d.max,
+            ampMax,
+            Math.abs(peakVal) < 1e-9 ? fmtInt(0) : fmt(peakVal, 1),
+            color,
+          ),
         );
-        let minVal = Infinity;
-        let maxVal = -Infinity;
-        for (const s of member.stations) {
-          const value = valueOf(s);
-          minVal = Math.min(minVal, value);
-          maxVal = Math.max(maxVal, value);
-        }
-        const constTol = 1e-9 * Math.max(1, Math.abs(peakVal));
-        if (maxVal - minVal <= constTol) {
-          const midVal = (minVal + maxVal) / 2;
-          const ord = base + (midVal / d.max) * ampMax;
-          const side = ord >= base ? 1 : -1;
-          const midP = { x: (pa.x + pb.x) / 2 + perp.x * ord, y: (pa.y + pb.y) / 2 + perp.y * ord };
-          candidates.push({
-            x: midP.x + perp.x * side * 10,
-            y: midP.y + perp.y * side * 10,
-            text: fmt(midVal, 1),
-            color,
-            priority: 0,
-            node: null,
-          });
-          continue;
-        }
-        const addCandidate = (
-          idx: number,
-          value: number,
-          priority: number,
-          along: 'start' | 'end' | 'none',
-          node: number | null,
-        ) => {
-          if (Math.abs(value) < 1e-9) return;
-          const p = pts[idx];
-          const ord = base + (value / d.max) * ampMax;
-          const side = ord >= base ? 1 : -1;
-          const shift = along === 'start' ? -8 : along === 'end' ? 8 : 0;
-          candidates.push({
-            x: p.x + perp.x * side * 10 + dir.x * shift,
-            y: p.y + perp.y * side * 10 + dir.y * shift,
-            text: fmt(value, 1),
-            color,
-            priority,
-            node,
-          });
-        };
-        const last = member.stations.length - 1;
-        addCandidate(0, valueOf(member.stations[0]), 0, 'start', el.i);
-        addCandidate(last, valueOf(member.stations[last]), 0, 'end', el.j);
-        if (peakIdx !== 0 && peakIdx !== last) addCandidate(peakIdx, peakVal, 1, 'none', null);
-        if (
-          d.kind === 'moment' &&
-          spanVal > 1e-9 &&
-          spanIdx !== 0 &&
-          spanIdx !== last &&
-          spanIdx !== peakIdx &&
-          Math.abs(spanVal - peakVal) > 1e-9
-        ) {
-          addCandidate(spanIdx, spanVal, 2, 'none', null);
-        }
       }
-      const labels = placeDiagramLabels(candidates, size, labelSeeds.hard, labelSeeds.soft);
+      const labels = candidates;
       return (
         <g key={d.kind} className="diagram-layer">
           {paths}
@@ -1726,11 +1392,40 @@ export function CanvasView({
         </g>
       );
     });
-  }, [activeDiagramKinds, elementsById, envelope, full, labelSeeds, nodesById, result, size, toS, viewSource]);
+  }, [activeDiagramKinds, diagramAmpMax, diagramGap, elementsById, envelope, full, nodesById, result, toS, viewSource]);
+
+  const memberLabelSides = useMemo(() => {
+    const sides = new Map<number, number>();
+    const kind = activeDiagramKinds[0]?.kind;
+    const showEnvelope = envelope !== null && viewSource === 'envelope';
+    for (const el of model.elements) {
+      let critical = 0;
+      if (kind && showEnvelope && envelope) {
+        const member = envelope.members.find((item) => item.element === el.id);
+        for (const station of member?.stations ?? []) {
+          const max = kind === 'moment' ? station.momentMax : kind === 'shear' ? station.shearMax : station.axialMax;
+          const min = kind === 'moment' ? station.momentMin : kind === 'shear' ? station.shearMin : station.axialMin;
+          const value = Math.abs(min) > Math.abs(max) ? min : max;
+          if (Math.abs(value) > Math.abs(critical)) critical = value;
+        }
+      } else if (kind && result) {
+        const member = result.members.find((item) => item.element === el.id);
+        for (const station of member?.stations ?? []) {
+          const value = kind === 'moment' ? station.moment : kind === 'shear' ? station.shear : station.axial;
+          if (Math.abs(value) > Math.abs(critical)) critical = value;
+        }
+      }
+      sides.set(el.id, critical < 0 ? -1 : 1);
+    }
+    return sides;
+  }, [activeDiagramKinds, envelope, model.elements, result, viewSource]);
 
   // deformed shape
   const maxDisp = result?.maxDisplacement ?? 0;
-  const deformScale = maxDisp > 1e-12 ? 34 / view.zoom / maxDisp : 1;
+  const deformPixels = compact
+    ? Math.min(34, Math.max(3, modelScreenSpan * 0.06))
+    : Math.min(34, modelScreenSpan * 0.08);
+  const deformScale = maxDisp > 1e-12 ? deformPixels / view.zoom / maxDisp : 1;
   const deformedNodes = useMemo(
     () =>
       result && diagram.deformed && maxDisp > 1e-12
@@ -1772,7 +1467,8 @@ export function CanvasView({
         const ux = (pb.x - pa.x) / len;
         const uy = (pb.y - pa.y) / len;
         const mid = { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2 };
-        const labelPos = { x: mid.x - uy * 15, y: mid.y + ux * 15 };
+        const side = memberLabelSides.get(el.id) ?? 1;
+        const labelPos = { x: mid.x + uy * 15 * side, y: mid.y - ux * 15 * side };
         const hingeSize = 4.5;
         const hinges: React.ReactNode[] = [];
         if (el.type === 'frame' && el.hinge_i) {
@@ -1792,16 +1488,18 @@ export function CanvasView({
               className={`member ${el.type === 'truss' ? 'member-truss' : ''} ${selected ? 'is-selected' : ''}`}
             />
             {hinges}
-            <g transform={`translate(${labelPos.x} ${labelPos.y})`}>
-              <rect x={-10} y={-8} width={20} height={15} rx={5} className={`member-tag ${selected ? 'is-selected' : ''}`} />
-              <text x={0} y={3.5} textAnchor="middle" className="member-tag-text">
-                {fmtInt(el.id)}
-              </text>
-            </g>
+            {size.w >= 480 ? (
+              <g className="member-tag-group" transform={`translate(${labelPos.x} ${labelPos.y})`}>
+                <rect x={-10} y={-8} width={20} height={15} rx={5} className={`member-tag ${selected ? 'is-selected' : ''}`} />
+                <text x={0} y={3.5} textAnchor="middle" className="member-tag-text">
+                  {fmtInt(el.id)}
+                </text>
+              </g>
+            ) : null}
           </g>
         );
       }),
-    [model.elements, nodesById, selection, toS],
+    [memberLabelSides, model.elements, nodesById, selection, size.w, toS],
   );
 
   const nodeMarks = useMemo(
@@ -1810,22 +1508,47 @@ export function CanvasView({
         const p = toS(n.x, n.y);
         const selected = selection?.kind === 'node' && selection.id === n.id;
         const hovered = draft?.target === n.id;
+        const incident = model.elements.filter((el) => el.i === n.id || el.j === n.id);
+        const hasPin = incident.some((el) => {
+          const released = el.i === n.id ? el.hinge_i : el.hinge_j;
+          return el.type === 'truss' || released;
+        });
+        const hasRigid = incident.some((el) => {
+          const released = el.i === n.id ? el.hinge_i : el.hinge_j;
+          return el.type === 'frame' && !released;
+        });
+        const mixed = hasPin && hasRigid;
+        const radius = selected ? 4.8 : 3.6;
+        const stateClass = `${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`;
         return (
-          <g key={`node-${n.id}`} pointerEvents="none">
+          <g
+            key={`node-${n.id}`}
+            pointerEvents="none"
+          >
             {selected || hovered ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
-            <circle
-              cx={p.x}
-              cy={p.y}
-              r={selected ? 4.8 : 3.6}
-              className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
-            />
+            {!hasRigid || hasPin ? (
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={mixed ? 4.8 : radius}
+                className={`node-dot is-pin ${stateClass}`}
+              />
+            ) : null}
+            {hasRigid ? (
+              <circle
+                cx={p.x}
+                cy={p.y}
+                r={mixed ? 2.6 : radius}
+                className={`node-dot is-rigid ${stateClass}`}
+              />
+            ) : null}
             <text x={p.x + 9} y={p.y - 9} className="node-label">
               {fmtInt(n.id)}
             </text>
           </g>
         );
       }),
-    [draft?.target, model.nodes, selection, toS],
+    [draft?.target, model.elements, model.nodes, selection, toS],
   );
 
   const hoverInfo = useMemo(() => {

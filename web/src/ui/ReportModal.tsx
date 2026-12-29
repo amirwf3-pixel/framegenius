@@ -91,6 +91,17 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
         : 'کششی'
     : '';
   const today = new Date();
+  const allTruss = model.elements.length > 0 && model.elements.every((element) => element.type === 'truss');
+  const singleSourceEnvelope = Boolean(env && full && full.cases.length === 1 && full.combinations.length === 0);
+  const showMemberEnvelope = Boolean(env && !singleSourceEnvelope);
+  const spanRows = singleSourceEnvelope && env
+    ? env.members.flatMap((member) => {
+        const extreme = member.momentMax;
+        return extreme.value > 0 && extreme.x !== null && extreme.x > 1e-9 && extreme.x < member.length - 1e-9
+          ? [{ element: member.element, extreme }]
+          : [];
+      })
+    : [];
 
   return (
     <div className="report-overlay" role="dialog" aria-modal="true" aria-label="گزارش تحلیل">
@@ -149,7 +160,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
           <div className="sheet-error">تحلیل انجام نشد: {error}</div>
         ) : activeResult || isEnvelope ? (
           <>
-            <section className="sheet-section">
+            <section className="sheet-section sheet-results-summary">
               <h2>خلاصهٔ نتایج {isEnvelope ? '(نمای پوش)' : `— ${activeResult?.loadCase ?? ''}`}</h2>
               {summary ? (
                 <>
@@ -161,13 +172,13 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     </div>
                     <div>
                       <span>لنگر خمشی بحرانی</span>
-                      <strong dir="ltr">{fmtTol(criticalExtreme(summary.moment).value, NUM_DECIMALS.moment, summaryTol.moment)} kN·m</strong>
-                      <small>{loc(criticalExtreme(summary.moment))}</small>
+                      <strong dir="ltr">{allTruss ? '—' : `${fmtTol(criticalExtreme(summary.moment).value, NUM_DECIMALS.moment, summaryTol.moment)} kN·m`}</strong>
+                      <small>{allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : loc(criticalExtreme(summary.moment))}</small>
                     </div>
                     <div>
                       <span>برش بحرانی</span>
-                      <strong dir="ltr">{fmtTol(criticalExtreme(summary.shear).value, NUM_DECIMALS.force, summaryTol.force)} kN</strong>
-                      <small>{loc(criticalExtreme(summary.shear))}</small>
+                      <strong dir="ltr">{allTruss ? '—' : `${fmtTol(criticalExtreme(summary.shear).value, NUM_DECIMALS.force, summaryTol.force)} kN`}</strong>
+                      <small>{allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : loc(criticalExtreme(summary.shear))}</small>
                     </div>
                     <div>
                       <span>محوری بحرانی ({axialLabel})</span>
@@ -189,8 +200,12 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                       </tr>
                     </thead>
                     <tbody>
-                      {rangeRow('لنگر خمشی M', 'kN·m', summary.moment, NUM_DECIMALS.moment, summaryTol.moment)}
-                      {rangeRow('برش V', 'kN', summary.shear, NUM_DECIMALS.force, summaryTol.force)}
+                      {allTruss ? (
+                        <tr><td>لنگر خمشی M</td><td colSpan={7}>—</td></tr>
+                      ) : rangeRow('لنگر خمشی M', 'kN·m', summary.moment, NUM_DECIMALS.moment, summaryTol.moment)}
+                      {allTruss ? (
+                        <tr><td>برش V</td><td colSpan={7}>—</td></tr>
+                      ) : rangeRow('برش V', 'kN', summary.shear, NUM_DECIMALS.force, summaryTol.force)}
                       {rangeRow('محوری N', 'kN', summary.axial, NUM_DECIMALS.force, summaryTol.force)}
                       {rangeRow('تغییرمکان افقی ux', 'mm', { max: { ...summary.ux.max, value: summary.ux.max.value * 1000 }, min: { ...summary.ux.min, value: summary.ux.min.value * 1000 } }, NUM_DECIMALS.dispMm, summaryTol.disp * 1000)}
                       {rangeRow('تغییرمکان عمودی uy', 'mm', { max: { ...summary.uy.max, value: summary.uy.max.value * 1000 }, min: { ...summary.uy.min, value: summary.uy.min.value * 1000 } }, NUM_DECIMALS.dispMm, summaryTol.disp * 1000)}
@@ -350,8 +365,33 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
               </>
             ) : null}
 
-            {env ? (
-              <section className="sheet-section">
+            {singleSourceEnvelope ? (
+              <section className="sheet-section sheet-span-moment">
+                <h2>بیشینهٔ لنگر دهانه</h2>
+                {spanRows.length > 0 ? (
+                  <div className="sheet-table-wrap"><table className="sheet-table sheet-span-table">
+                    <thead>
+                      <tr><th>عضو</th><th>M max [kN·m]</th><th>x [m]</th><th>منبع</th></tr>
+                    </thead>
+                    <tbody>
+                      {spanRows.map(({ element, extreme }) => (
+                        <tr key={element}>
+                          <td>{fmtInt(element)}</td>
+                          <td dir="ltr">{fmtTol(extreme.value, NUM_DECIMALS.moment, envTol.moment)}</td>
+                          <td dir="ltr">{fmt(extreme.x ?? 0, NUM_DECIMALS.coord)}</td>
+                          <td dir="ltr">{extreme.case}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table></div>
+                ) : (
+                  <p className="sheet-muted">لنگر مثبت داخل دهانه یافت نشد.</p>
+                )}
+              </section>
+            ) : null}
+
+            {showMemberEnvelope ? (
+              <section className="sheet-section sheet-member-envelope">
                 <h2>پوش اعضا (حداکثر و حداقل)</h2>
                 <div className="sheet-table-wrap"><table className="sheet-table">
                   <thead>
@@ -370,7 +410,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
                     </tr>
                   </thead>
                   <tbody>
-                    {env.members.map((em) => (
+                    {env?.members.map((em) => (
                       <tr key={em.element}>
                         <td>{fmtInt(em.element)}</td>
                         <td dir="ltr">{fmtTol(em.momentMax.value, NUM_DECIMALS.moment, envTol.moment)}</td>

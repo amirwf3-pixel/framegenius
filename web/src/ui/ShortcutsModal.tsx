@@ -66,7 +66,7 @@ export function ShortcutsModal({ onClose }: ShortcutsModalProps) {
               <h3>{group.title}</h3>
               <ul>
                 {group.items.map((item) => (
-                  <li key={item.label}>
+                  <li key={item.keys.join('+')}>
                     <span>{item.label}</span>
                     <span className="keys">
                       {item.keys.map((key) => (

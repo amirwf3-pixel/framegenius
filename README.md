@@ -91,7 +91,7 @@ PYTHONPATH=src /tmp/framegenius-pynite/bin/python docs/verification/pynite_porta
 
 ![گزارش قابل چاپ](docs/screenshots/report.png)
 
-[گزارش PDF واقعی قاب پرتال (سه صفحهٔ A4)](docs/reports/portal-frame-report.pdf)
+[گزارش PDF واقعی قاب پرتال (دو صفحهٔ A4)](docs/reports/portal-frame-report.pdf)
 
 ![قرارداد علامت و فرمول `dM/dx = V` در گزارش](docs/screenshots/formulas.png)
 

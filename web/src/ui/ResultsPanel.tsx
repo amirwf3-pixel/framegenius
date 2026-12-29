@@ -40,7 +40,7 @@ function Kpi({
 }: {
   label: string;
   value: string;
-  unit: string;
+  unit?: string;
   tone: string;
   location: string;
   secondary?: string;
@@ -51,7 +51,7 @@ function Kpi({
       <span className="kpi-label">{label}</span>
       <span className="kpi-value" dir="ltr">
         {value}
-        <small>{unit}</small>
+        {unit ? <small>{unit}</small> : null}
       </span>
       {tag ? <span className="kpi-tag">{tag}</span> : null}
       <span className="kpi-loc">{location}</span>
@@ -68,7 +68,7 @@ function criticalExtreme(range: Range): Extreme {
   return Math.abs(range.min.value) > Math.abs(range.max.value) ? range.min : range.max;
 }
 
-function SummaryKpis({ summary, isEnvelope, tol }: { summary: Summary; isEnvelope: boolean; tol: ResultTolerance }) {
+function SummaryKpis({ summary, isEnvelope, tol, allTruss }: { summary: Summary; isEnvelope: boolean; tol: ResultTolerance; allTruss: boolean }) {
   const disp = summary.displacement;
   const moment = criticalExtreme(summary.moment);
   const shear = criticalExtreme(summary.shear);
@@ -88,19 +88,19 @@ function SummaryKpis({ summary, isEnvelope, tol }: { summary: Summary; isEnvelop
       />
       <Kpi
         label="لنگر خمشی"
-        value={fmtTol(moment.value, NUM_DECIMALS.moment, tol.moment)}
-        unit="kN·m"
+        value={allTruss ? '—' : fmtTol(moment.value, NUM_DECIMALS.moment, tol.moment)}
+        unit={allTruss ? undefined : 'kN·m'}
         tone="var(--moment)"
-        location={`${locationText(moment)}${isEnvelope ? ` · ${moment.case}` : ''}`}
-        secondary={`${moment === summary.moment.min ? 'max' : 'min'}: ${fmtTol(momentOther.value, NUM_DECIMALS.moment, tol.moment)}`}
+        location={allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : `${locationText(moment)}${isEnvelope ? ` · ${moment.case}` : ''}`}
+        secondary={allTruss ? undefined : `${moment === summary.moment.min ? 'max' : 'min'}: ${fmtTol(momentOther.value, NUM_DECIMALS.moment, tol.moment)}`}
       />
       <Kpi
         label="نیروی برشی"
-        value={fmtTol(shear.value, NUM_DECIMALS.force, tol.force)}
-        unit="kN"
+        value={allTruss ? '—' : fmtTol(shear.value, NUM_DECIMALS.force, tol.force)}
+        unit={allTruss ? undefined : 'kN'}
         tone="var(--shear)"
-        location={`${locationText(shear)}${isEnvelope ? ` · ${shear.case}` : ''}`}
-        secondary={`${shear === summary.shear.min ? 'max' : 'min'}: ${fmtTol(shearOther.value, NUM_DECIMALS.force, tol.force)}`}
+        location={allTruss ? 'مؤلفه در مدل خرپا اعمال نمی‌شود' : `${locationText(shear)}${isEnvelope ? ` · ${shear.case}` : ''}`}
+        secondary={allTruss ? undefined : `${shear === summary.shear.min ? 'max' : 'min'}: ${fmtTol(shearOther.value, NUM_DECIMALS.force, tol.force)}`}
       />
       <Kpi
         label="نیروی محوری"
@@ -196,7 +196,12 @@ export function ResultsPanel({
             </div>
           ) : null}
 
-          <SummaryKpis summary={activeSummary} isEnvelope={isEnvelope} tol={isEnvelope ? envTol : activeTol} />
+          <SummaryKpis
+            summary={activeSummary}
+            isEnvelope={isEnvelope}
+            tol={isEnvelope ? envTol : activeTol}
+            allTruss={model.elements.length > 0 && model.elements.every((element) => element.type === 'truss')}
+          />
 
           <section className="group">
             <div className="group-head">

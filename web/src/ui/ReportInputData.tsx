@@ -21,10 +21,17 @@ function supportDescription(support: FSupport | undefined): string {
   return `${kind} · ${details.join(' · ')}`;
 }
 
+function fmtEngineering(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return fmt(rounded, Number.isInteger(rounded) ? 0 : 2);
+}
+
 function sectionDescription(element: FElement): string {
   const section = element.section;
   if (section?.preset === 'rect' && section.b !== undefined && section.h !== undefined) {
-    return `${fmt(section.b, 0)}×${fmt(section.h, 0)}`;
+    const bCm = section.b / 10;
+    const hCm = section.h / 10;
+    return `${fmt(bCm, Number.isInteger(bCm) ? 0 : 2)}×${fmt(hCm, Number.isInteger(hCm) ? 0 : 2)}`;
   }
   if (section?.preset === 'steel' && section.profile) return section.profile;
   if (section?.preset === 'custom') return 'اختصاصی';
@@ -38,13 +45,11 @@ function distributedValue(load: FDistributedLoad): string {
   }
   if (load.a !== undefined) parts.push(`a=${fmt(load.a, 2)} m`);
   if (load.b !== undefined) parts.push(`b=${fmt(load.b, 2)} m`);
-  if (load.axes === 'local') parts.push('محور محلی');
   return parts.join(' · ');
 }
 
 function pointValue(load: FPointLoad): string {
   const parts = [`Fx=${fmt(load.fx, 2)}`, `Fy=${fmt(load.fy, 2)}`];
-  if (load.axes === 'local') parts.push('محور محلی');
   return parts.join(' · ');
 }
 
@@ -59,14 +64,14 @@ function loadRows(model: FModel): LoadRow[] {
   const rows: LoadRow[] = model.nodal_loads.map((load) => ({
     kind: 'بار گرهی [kN, kN·m]',
     location: `گره ${fmtInt(load.node)}`,
-    value: `Fx=${fmt(load.fx, 2)} · Fy=${fmt(load.fy, 2)} · Mz=${fmt(load.mz, 2)}`,
+    value: `سراسری · Fx=${fmt(load.fx, 2)} · Fy=${fmt(load.fy, 2)} · Mz=${fmt(load.mz, 2)}`,
     caseName: load.load_case ?? 'D',
   }));
   rows.push(
     ...model.distributed_loads.map((load) => ({
       kind: 'بار گسترده [kN/m]',
       location: `عضو ${fmtInt(load.element)}`,
-      value: distributedValue(load),
+      value: `${load.axes === 'local' ? 'محلی' : 'سراسری'} · ${distributedValue(load)}`,
       caseName: load.load_case ?? 'D',
     })),
   );
@@ -74,7 +79,7 @@ function loadRows(model: FModel): LoadRow[] {
     ...(model.point_loads ?? []).map((load) => ({
       kind: 'بار متمرکز عضو [kN]',
       location: `عضو ${fmtInt(load.element)} · x=${fmt(load.a, 2)} m`,
-      value: pointValue(load),
+      value: `${load.axes === 'local' ? 'محلی' : 'سراسری'} · ${pointValue(load)}`,
       caseName: load.load_case ?? 'D',
     })),
   );
@@ -92,7 +97,8 @@ export function ReportInputData({ model }: { model: FModel }) {
           <thead>
             <tr>
               <th>گره</th>
-              <th>مختصات (x, y) [m]</th>
+              <th>x [m]</th>
+              <th>y [m]</th>
               <th>تکیه‌گاه</th>
             </tr>
           </thead>
@@ -100,7 +106,8 @@ export function ReportInputData({ model }: { model: FModel }) {
             {model.nodes.map((node) => (
               <tr key={node.id}>
                 <td>{fmtInt(node.id)}</td>
-                <td dir="ltr">{`(${fmt(node.x, 3)}, ${fmt(node.y, 3)})`}</td>
+                <td dir="ltr">{fmt(node.x, 3)}</td>
+                <td dir="ltr">{fmt(node.y, 3)}</td>
                 <td>{supportDescription(supports.get(node.id))}</td>
               </tr>
             ))}
@@ -113,11 +120,12 @@ export function ReportInputData({ model }: { model: FModel }) {
           <thead>
             <tr>
               <th>عضو</th>
-              <th>اتصال (i–j)</th>
+              <th>گره i</th>
+              <th>گره j</th>
               <th>نوع</th>
-              <th>b×h [mm]</th>
-              <th>A [m²]</th>
-              <th>I [m⁴]</th>
+              <th>b×h [cm]</th>
+              <th>A [cm²]</th>
+              <th>I [cm⁴]</th>
               <th>E [GPa]</th>
             </tr>
           </thead>
@@ -129,12 +137,13 @@ export function ReportInputData({ model }: { model: FModel }) {
               return (
                 <tr key={element.id}>
                   <td data-label="عضو">{fmtInt(element.id)}</td>
-                  <td data-label="اتصال (i–j)">{`${fmtInt(element.i)}–${fmtInt(element.j)}${hinges.length > 0 ? ` · مفصل ${hinges.join('، ')}` : ''}`}</td>
-                  <td data-label="نوع">{element.type === 'frame' ? 'قاب' : 'خرپا'}</td>
-                  <td data-label="b×h [mm]" dir="ltr">{sectionDescription(element)}</td>
-                  <td data-label="A [m²]" dir="ltr">{fmt(element.A, 6)}</td>
-                  <td data-label="I [m⁴]" dir="ltr">{fmt(element.I, 6)}</td>
-                  <td data-label="E [GPa]" dir="ltr">{fmt(element.E / 1e6, 6)}</td>
+                  <td data-label="گره i" dir="ltr">{fmtInt(element.i)}</td>
+                  <td data-label="گره j" dir="ltr">{fmtInt(element.j)}</td>
+                  <td data-label="نوع">{`${element.type === 'frame' ? 'قاب' : 'خرپا'}${hinges.length > 0 ? ` · مفصل ${hinges.join('، ')}` : ''}`}</td>
+                  <td data-label="b×h [cm]" dir="ltr" className="sheet-ltr">{sectionDescription(element)}</td>
+                  <td data-label="A [cm²]" dir="ltr">{fmtEngineering(element.A * 1e4)}</td>
+                  <td data-label="I [cm⁴]" dir="ltr">{fmtEngineering(element.I * 1e8)}</td>
+                  <td data-label="E [GPa]" dir="ltr">{fmtEngineering(element.E / 1e6)}</td>
                 </tr>
               );
             })}
@@ -170,7 +179,10 @@ export function ReportInputData({ model }: { model: FModel }) {
           </tbody>
         </table>
       </div>
-      <p className="sheet-input-note">ابعاد مستطیلی به میلی‌متر، A به m²، I به m⁴ و E به GPa نمایش داده شده‌اند.</p>
+      <p className="sheet-input-note">
+        مؤلفه‌های بار گرهی سراسری‌اند؛ در بارهای عضو، «محور سراسری» یا «محور محلی» مطابق مقدار <span dir="ltr">axes</span> در مدل است.
+        ابعاد b و h به cm، A به cm²، I به cm⁴ و E به GPa نمایش داده شده‌اند.
+      </p>
     </section>
   );
 }

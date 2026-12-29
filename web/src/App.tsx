@@ -427,7 +427,7 @@ export default function App() {
       const box = (content as SVGGElement).getBBox();
       if (box.width > 0 && box.height > 0) {
         const maxWidth = 718;
-        const maxHeight = 396.85;
+        const maxHeight = 320;
         let labelFont = 11;
         let pad = 14;
         let w = box.width + pad * 2;
