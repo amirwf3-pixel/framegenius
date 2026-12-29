@@ -1,5 +1,5 @@
 import { fmt, fmtInt } from '../lib/format';
-import type { FDistributedLoad, FElement, FModel, FPointLoad, FSupport } from '../solver/types';
+import type { FDistributedLoad, FElement, FModel, FPointLoad, FSupport, LoadAxes } from '../solver/types';
 
 function supportDescription(support: FSupport | undefined): string {
   if (!support) return 'بدون تکیه‌گاه';
@@ -53,6 +53,10 @@ function pointValue(load: FPointLoad): string {
   return parts.join(' · ');
 }
 
+function loadAxesLabel(axes?: LoadAxes): string {
+  return axes === 'local' ? 'محلی' : 'سراسری';
+}
+
 interface LoadRow {
   kind: string;
   location: string;
@@ -64,14 +68,14 @@ function loadRows(model: FModel): LoadRow[] {
   const rows: LoadRow[] = model.nodal_loads.map((load) => ({
     kind: 'بار گرهی [kN, kN·m]',
     location: `گره ${fmtInt(load.node)}`,
-    value: `سراسری · Fx=${fmt(load.fx, 2)} · Fy=${fmt(load.fy, 2)} · Mz=${fmt(load.mz, 2)}`,
+    value: `${loadAxesLabel()} · Fx=${fmt(load.fx, 2)} · Fy=${fmt(load.fy, 2)} · Mz=${fmt(load.mz, 2)}`,
     caseName: load.load_case ?? 'D',
   }));
   rows.push(
     ...model.distributed_loads.map((load) => ({
       kind: 'بار گسترده [kN/m]',
       location: `عضو ${fmtInt(load.element)}`,
-      value: `${load.axes === 'local' ? 'محلی' : 'سراسری'} · ${distributedValue(load)}`,
+      value: `${loadAxesLabel(load.axes)} · ${distributedValue(load)}`,
       caseName: load.load_case ?? 'D',
     })),
   );
@@ -79,7 +83,7 @@ function loadRows(model: FModel): LoadRow[] {
     ...(model.point_loads ?? []).map((load) => ({
       kind: 'بار متمرکز عضو [kN]',
       location: `عضو ${fmtInt(load.element)} · x=${fmt(load.a, 2)} m`,
-      value: `${load.axes === 'local' ? 'محلی' : 'سراسری'} · ${pointValue(load)}`,
+      value: `${loadAxesLabel(load.axes)} · ${pointValue(load)}`,
       caseName: load.load_case ?? 'D',
     })),
   );
@@ -179,10 +183,7 @@ export function ReportInputData({ model }: { model: FModel }) {
           </tbody>
         </table>
       </div>
-      <p className="sheet-input-note">
-        مؤلفه‌های بار گرهی سراسری‌اند؛ در بارهای عضو، «محور سراسری» یا «محور محلی» مطابق مقدار <span dir="ltr">axes</span> در مدل است.
-        ابعاد b و h به cm، A به cm²، I به cm⁴ و E به GPa نمایش داده شده‌اند.
-      </p>
+      <p className="sheet-input-note">محور هر بار (سراسری یا محلی) در ستون مقدار آمده است.</p>
     </section>
   );
 }

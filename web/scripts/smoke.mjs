@@ -1058,17 +1058,20 @@ const reportInputCheck = await page.evaluate(() => {
   const memberHeaders = [...document.querySelectorAll('.sheet-member-table th')].map((el) => el.textContent);
   const memberRow = [...document.querySelectorAll('.sheet-member-table tbody tr')][0];
   const cells = memberRow ? [...memberRow.cells].map((el) => el.textContent) : [];
+  const loadValues = [...document.querySelectorAll('.sheet-load-table tbody .sheet-load-value')].map((el) => el.textContent ?? '');
   return {
     coordinateHeaders,
     memberHeaders,
     cells,
+    loadValues,
     span: document.querySelector('.sheet-span-moment')?.innerText ?? '',
     envelope: document.querySelectorAll('.sheet-member-envelope').length,
     note: document.querySelector('.sheet-input-note')?.textContent ?? '',
   };
 });
+const expectedReportNote = 'محور هر بار (سراسری یا محلی) در ستون مقدار آمده است.';
 check(
-  'report inputs use separate coordinates/connectivity, engineering units and span-only single-case results',
+  'report inputs use separate coordinates/connectivity, header units, load axes and span-only single-case results',
   reportInputCheck.coordinateHeaders.includes('x [m]') &&
     reportInputCheck.coordinateHeaders.includes('y [m]') &&
     reportInputCheck.memberHeaders.includes('گره i') &&
@@ -1082,7 +1085,9 @@ check(
     reportInputCheck.span.includes('۴۶٫۸۶') &&
     reportInputCheck.span.includes('۲٫۶۰۱') &&
     reportInputCheck.envelope === 0 &&
-    reportInputCheck.note.includes('axes'),
+    reportInputCheck.loadValues.some((value) => value.startsWith('سراسری · Fx=')) &&
+    reportInputCheck.loadValues.some((value) => value.startsWith('سراسری · wx=')) &&
+    reportInputCheck.note.trim() === expectedReportNote,
   JSON.stringify(reportInputCheck),
 );
 check('report tables show no scientific noise', !reportText.includes('×۱۰'), reportText.slice(0, 200));
@@ -1227,6 +1232,47 @@ await settle(200);
 await page.keyboard.press('Escape');
 await settle(250);
 check('report closes with Escape', (await page.locator('.report-sheet').count()) === 0);
+
+const axisReportPage = await context.newPage();
+axisReportPage.on('pageerror', (err) => errors.push(String(err)));
+axisReportPage.on('console', (msg) => {
+  if (msg.type() === 'error') errors.push(msg.text());
+});
+await axisReportPage.goto(baseUrl, { waitUntil: 'networkidle' });
+const axisReportModel = JSON.parse(readFileSync(new URL('../../examples/portal-frame.json', import.meta.url), 'utf8'));
+axisReportModel.distributed_loads[0].axes = 'local';
+axisReportModel.point_loads = [
+  { element: 2, a: 3, fx: 1, fy: -2, axes: 'local', load_case: 'D' },
+  { element: 2, a: 4, fx: 3, fy: -4, load_case: 'D' },
+];
+await axisReportPage.locator('input[type=file]').setInputFiles({
+  name: 'report-load-axes.json',
+  mimeType: 'application/json',
+  buffer: Buffer.from(JSON.stringify(axisReportModel)),
+});
+await axisReportPage.waitForTimeout(500);
+await axisReportPage.getByRole('button', { name: /گزارش/ }).click();
+await axisReportPage.locator('.sheet-load-table').waitFor();
+const axisReportRows = await axisReportPage.locator('.sheet-load-table tbody tr').evaluateAll((rows) =>
+  rows.map((row) => ({
+    kind: row.cells[0]?.textContent ?? '',
+    value: row.cells[2]?.textContent ?? '',
+  })),
+);
+const nodalAxisRow = axisReportRows.find((row) => row.kind.includes('بار گرهی'));
+const distributedAxisRow = axisReportRows.find((row) => row.kind.includes('بار گسترده'));
+const pointAxisValues = axisReportRows.filter((row) => row.kind.includes('بار متمرکز عضو')).map((row) => row.value);
+check(
+  'report value column identifies axes for nodal, distributed and member point loads',
+  axisReportRows.length === 4 &&
+    nodalAxisRow?.value.startsWith('سراسری ·') &&
+    distributedAxisRow?.value.startsWith('محلی ·') &&
+    pointAxisValues.some((value) => value.startsWith('محلی ·')) &&
+    pointAxisValues.some((value) => value.startsWith('سراسری ·')),
+  JSON.stringify(axisReportRows),
+);
+await axisReportPage.close();
+
 await page.keyboard.press('?');
 await settle(250);
 check('shortcuts modal opens with ?', (await page.locator('.modal-card').innerText()).includes('کلیدهای میان‌بر'));
