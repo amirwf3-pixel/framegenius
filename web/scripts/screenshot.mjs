@@ -5,7 +5,9 @@ import { chromium } from 'playwright-core';
 
 const baseUrl = process.env.FG_URL ?? 'http://127.0.0.1:4175/';
 const outDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/screenshots');
+const reportDir = resolve(dirname(fileURLToPath(import.meta.url)), '../../docs/reports');
 mkdirSync(outDir, { recursive: true });
+mkdirSync(reportDir, { recursive: true });
 
 const launchOptions = process.env.CHROME_PATH
   ? { executablePath: process.env.CHROME_PATH, headless: true }
@@ -87,9 +89,19 @@ await pickExample(/^قاب یک‌دهانه /);
 await page.getByRole('button', { name: /گزارش/ }).click();
 await page.waitForTimeout(500);
 await shot('report.png');
-await page.locator('.sheet-table-wrap').first().scrollIntoViewIfNeeded();
-await settle(200);
-await shot('report-table.png');
+await page.locator('.sheet-inputs').screenshot({ path: resolve(outDir, 'report-table.png') });
+console.log('  wrote report-table.png');
+await page.locator('.sheet-sign-convention').screenshot({ path: resolve(outDir, 'formulas.png') });
+console.log('  wrote formulas.png');
+await page.emulateMedia({ media: 'print' });
+await page.pdf({
+  path: resolve(reportDir, 'portal-frame-report.pdf'),
+  format: 'A4',
+  printBackground: true,
+  preferCSSPageSize: true,
+});
+await page.emulateMedia({ media: 'screen' });
+console.log('  wrote ../reports/portal-frame-report.pdf');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
 
@@ -106,6 +118,8 @@ await settle(250);
 await page.getByRole('tab', { name: 'مسیر محاسبه' }).click();
 await settle();
 await shot('trace.png');
+await page.locator('.trace-table-wrap').first().screenshot({ path: resolve(outDir, 'free-dof-table.png') });
+console.log('  wrote free-dof-table.png');
 await page.locator('.matrix-expand-btn').first().click();
 await page.waitForSelector('.matrix-modal', { timeout: 2000 }).catch(() => {});
 await settle(200);
@@ -201,11 +215,16 @@ await mobile.waitForTimeout(250);
 await scrollMobilePanelTo('.source-table-wrap');
 await mobile.screenshot({ path: resolve(outDir, 'mobile-source-table.png') });
 console.log('  wrote mobile-source-table.png');
+await mobilePickExample(/^قاب یک‌دهانه /);
 await mobile.getByRole('button', { name: /گزارش/ }).tap();
 await mobile.waitForTimeout(500);
 await mobile.screenshot({ path: resolve(outDir, 'mobile-report.png') });
 console.log('  wrote mobile-report.png');
-await mobile.locator('.sheet-table-wrap').first().scrollIntoViewIfNeeded();
+await mobile.locator('.sheet-member-table').evaluate((el) => {
+  const overlay = el.closest('.report-overlay');
+  if (!overlay) return;
+  overlay.scrollTop = el.getBoundingClientRect().top - overlay.getBoundingClientRect().top + overlay.scrollTop - 80;
+});
 await mobile.waitForTimeout(200);
 await mobile.screenshot({ path: resolve(outDir, 'mobile-report-table.png') });
 console.log('  wrote mobile-report-table.png');

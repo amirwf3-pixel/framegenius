@@ -1196,9 +1196,9 @@ body.is-resizing-panel {
 }
 
 .node-dot {
-  fill: var(--surface);
+  fill: var(--ink);
   stroke: var(--ink);
-  stroke-width: 2;
+  stroke-width: 1;
 }
 
 .node-dot.is-selected {
@@ -1207,7 +1207,7 @@ body.is-resizing-panel {
 }
 
 .node-dot.is-hovered {
-  fill: var(--accent-soft);
+  fill: var(--accent);
   stroke: var(--accent);
 }
 
@@ -2888,6 +2888,11 @@ kbd {
   gap: 10px;
 }
 
+.sheet-brand-logo {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
 .sheet-brand-name {
   font-size: 18px;
   font-weight: 800;
@@ -2916,12 +2921,59 @@ kbd {
   color: #475569;
 }
 
+.sheet-inputs {
+  margin-top: 14px;
+}
+
+.sheet-inputs .sheet-table-wrap {
+  margin-bottom: 10px;
+}
+
+.sheet-input-table {
+  font-size: 10.5px;
+}
+
+.sheet-input-table th,
+.sheet-input-table td {
+  padding: 4px 6px;
+}
+
+.sheet-load-value {
+  white-space: normal !important;
+}
+
+.sheet-input-note {
+  margin: 0 0 8px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .sheet-figure {
-  margin-bottom: 18px;
+  margin: 0 0 18px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   overflow: hidden;
   background: #f8fafc;
+}
+
+.sheet-figure-caption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding: 8px 12px;
+  border-top: 1px solid #e2e8f0;
+  background: #ffffff;
+  color: #475569;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.sheet-formula {
+  display: inline-block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  white-space: nowrap;
 }
 
 .sheet-figure svg {
@@ -3289,6 +3341,57 @@ kbd {
   }
 }
 
+/* The seven-column member table is too wide for a 390 px report preview.
+   Keep every input value visible by turning each member into a compact card. */
+@media screen and (max-width: 640px) {
+  .sheet-member-table,
+  .sheet-member-table tbody,
+  .sheet-member-table tr,
+  .sheet-member-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .sheet-member-table thead {
+    display: none;
+  }
+
+  .sheet-member-table tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+    box-sizing: border-box;
+  }
+
+  .sheet-member-table td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 0;
+    border: 0;
+    text-align: start;
+    font-size: 10px;
+  }
+
+  .sheet-member-table td::before {
+    content: attr(data-label);
+    flex: 0 0 auto;
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 600;
+  }
+
+  .sheet-member-table td:last-child {
+    grid-column: 1 / -1;
+    border-top: 1px dashed var(--line);
+    padding-top: 5px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3386,6 +3489,8 @@ kbd {
   .sheet-brand-sub,
   .sheet-date,
   .sheet-desc,
+  .sheet-input-note,
+  .sheet-figure-caption,
   .sheet-kpis span,
   .sheet-kpis small,
   .sheet-meta,
@@ -3405,6 +3510,18 @@ kbd {
     background: #ffffff !important;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+
+  .sheet-figure-caption {
+    border-top-color: #000000;
+    background: #ffffff !important;
+    color: #222222 !important;
+    font-size: 8.5pt;
+  }
+
+  .sheet-input-note {
+    color: #222222 !important;
+    font-size: 8.5pt;
   }
 
   .report-sheet svg {
@@ -3490,6 +3607,14 @@ kbd {
 
   .sheet-footer {
     border-top-color: #000000;
+  }
+
+  .sheet-brand-logo {
+    display: none;
+  }
+
+  .sheet-brand-logo svg {
+    filter: grayscale(1) contrast(2.2) !important;
   }
 
   .report-sheet a {

@@ -4,6 +4,15 @@ import { formatFactor } from '../solver/analyze';
 import type { AnalysisResult, Envelope, Extreme, FModel, FullAnalysis, Range } from '../solver/types';
 import { CombinationName, SourceList } from './CombinationName';
 import { IconClose, IconPrint, Logo } from './Icons';
+import { ReportInputData } from './ReportInputData';
+
+export interface ReportFigureMeta {
+  chartType: string;
+  unit: string;
+  loadCase: string;
+  deformed: boolean;
+  deformationScale: number | null;
+}
 
 interface ReportModalProps {
   model: FModel;
@@ -13,14 +22,16 @@ interface ReportModalProps {
   viewSource: string;
   error: string | null;
   svgMarkup: string | null;
+  figureMeta: ReportFigureMeta | null;
   onClose: () => void;
 }
 
-function persianDate(): string {
+function persianDate(date: Date): string {
+  const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'long', day: 'numeric' };
   try {
-    return new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: 'long', day: 'numeric' }).format(new Date());
+    return new Intl.DateTimeFormat('fa-IR-u-ca-persian', options).format(date);
   } catch {
-    return '';
+    return new Intl.DateTimeFormat('fa-IR', options).format(date);
   }
 }
 
@@ -49,7 +60,7 @@ function rangeRow(label: string, unit: string, range: Range, digits = 2, tol = 0
   );
 }
 
-export function ReportModal({ model, full, result, envelope, viewSource, error, svgMarkup, onClose }: ReportModalProps) {
+export function ReportModal({ model, full, result, envelope, viewSource, error, svgMarkup, figureMeta, onClose }: ReportModalProps) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -79,6 +90,7 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
         ? 'فشاری'
         : 'کششی'
     : '';
+  const today = new Date();
 
   return (
     <div className="report-overlay" role="dialog" aria-modal="true" aria-label="گزارش تحلیل">
@@ -99,19 +111,39 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
       <article className="report-sheet">
         <header className="sheet-head">
           <div className="sheet-brand">
-            <Logo size={36} />
+            <span className="sheet-brand-logo"><Logo size={36} /></span>
             <div>
               <div className="sheet-brand-name">FrameGenius</div>
               <div className="sheet-brand-sub">میزکار تحلیل قاب و خرپای دوبعدی · روش سختی مستقیم</div>
             </div>
           </div>
-          <div className="sheet-date">{persianDate()}</div>
+          <time className="sheet-date" dateTime={today.toISOString()}>{persianDate(today)}</time>
         </header>
 
         <h1 className="sheet-title">{model.name || 'مدل بدون عنوان'}</h1>
         {model.description ? <p className="sheet-desc">{model.description}</p> : null}
 
-        {svgMarkup ? <div className="sheet-figure" dangerouslySetInnerHTML={{ __html: svgMarkup }} /> : null}
+        <ReportInputData model={model} />
+
+        {svgMarkup ? (
+          <figure className="sheet-figure">
+            <div className="sheet-figure-canvas" dangerouslySetInnerHTML={{ __html: svgMarkup }} />
+            {figureMeta ? (
+              <figcaption className="sheet-figure-caption">
+                <span>نوع نمودار: {figureMeta.chartType}</span>
+                <span>واحد: {figureMeta.unit}</span>
+                <span>حالت بار: <span dir="ltr">{figureMeta.loadCase}</span></span>
+                <span>
+                  {figureMeta.deformed ? (
+                    <>بزرگ‌نمایی شکل تغییریافته (خط‌چین): <span dir="ltr">×{fmt(figureMeta.deformationScale ?? 1, 0)}</span></>
+                  ) : (
+                    'شکل تغییریافته (خط‌چین): نمایش داده نشده است'
+                  )}
+                </span>
+              </figcaption>
+            ) : null}
+          </figure>
+        ) : null}
 
         {error ? (
           <div className="sheet-error">تحلیل انجام نشد: {error}</div>
@@ -358,9 +390,9 @@ export function ReportModal({ model, full, result, envelope, viewSource, error, 
               </section>
             ) : null}
 
-            <p className="sheet-muted">
+            <p className="sheet-muted sheet-sign-convention">
               واحدها: نیرو kN، طول m، لنگر kN·m، تنش MPa، جابه‌جایی mm. قرارداد علامت: کشش محوری مثبت، لنگر خمشی
-              افتادگی مثبت، برش مثبت با dM/dx = V. روش حل: سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
+              افتادگی مثبت، برش مثبت با <span className="sheet-formula" dir="ltr">dM/dx = V</span>. روش حل: سختی مستقیم برای قاب و خرپای دوبعدی، رفتار خطی-الاستیک.
               ترکیب‌ها با جمع خطی نتایج حالت‌ها ساخته می‌شوند.
             </p>
           </>

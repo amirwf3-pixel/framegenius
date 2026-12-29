@@ -1810,25 +1810,22 @@ export function CanvasView({
         const p = toS(n.x, n.y);
         const selected = selection?.kind === 'node' && selection.id === n.id;
         const hovered = draft?.target === n.id;
-        const supported = supportsByNode.has(n.id);
         return (
           <g key={`node-${n.id}`} pointerEvents="none">
             {selected || hovered ? <circle cx={p.x} cy={p.y} r={11} className="node-halo" /> : null}
-            {!supported ? (
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r={selected ? 5.4 : 4.4}
-                className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
-              />
-            ) : null}
+            <circle
+              cx={p.x}
+              cy={p.y}
+              r={selected ? 4.8 : 3.6}
+              className={`node-dot ${selected ? 'is-selected' : ''} ${hovered ? 'is-hovered' : ''}`}
+            />
             <text x={p.x + 9} y={p.y - 9} className="node-label">
               {fmtInt(n.id)}
             </text>
           </g>
         );
       }),
-    [draft?.target, model.nodes, selection, supportsByNode, toS],
+    [draft?.target, model.nodes, selection, toS],
   );
 
   const hoverInfo = useMemo(() => {
@@ -1982,6 +1979,8 @@ export function CanvasView({
       <svg
         ref={svgRef}
         className="stage-svg"
+        data-deform-scale={deformScale}
+        data-deformed={result && diagram.deformed && maxDisp > 1e-12 ? 'true' : 'false'}
         width={size.w}
         height={size.h}
         viewBox={`0 0 ${size.w} ${size.h}`}

@@ -114,7 +114,19 @@ const loadDir = await page.locator('.load-label').first().evaluate((el) => {
   return { direction: s.direction, unicodeBidi: s.unicodeBidi };
 });
 check('SVG load labels are LTR isolated', loadDir.direction === 'ltr' && loadDir.unicodeBidi === 'isolate', JSON.stringify(loadDir));
-check('fixed supports are drawn without hinge-like node dots', (await page.locator('.support-fixed').count()) === 2 && (await page.locator('.node-dot').count()) === 2);
+const rigidNodeCheck = await page.evaluate(() => {
+  const dots = [...document.querySelectorAll('.app-shell .node-dot')];
+  const solid = dots.every((el) => {
+    const fill = getComputedStyle(el).fill;
+    return fill !== 'none' && fill !== 'rgba(0, 0, 0, 0)' && fill !== 'rgb(255, 255, 255)';
+  });
+  return { count: dots.length, solid, hinges: document.querySelectorAll('.app-shell .hinge').length };
+});
+check(
+  'all rigid nodes are small solid dots and only real hinges are hollow',
+  (await page.locator('.support-fixed').count()) === 2 && rigidNodeCheck.count === 4 && rigidNodeCheck.solid && rigidNodeCheck.hinges === 0,
+  JSON.stringify(rigidNodeCheck),
+);
 check('small origin zero under the left support is removed', (await page.locator('.canvas-muted').count()) === 0);
 const panelTableCheck = await page.evaluate(() => {
   const cells = [...document.querySelectorAll('.data-table th, .data-table td')];
@@ -963,6 +975,32 @@ await page.getByRole('button', { name: /گزارش/ }).click();
 await settle(450);
 const reportText = await page.locator('.report-sheet').innerText();
 check('report contains summary, reactions and member forces', reportText.includes('خلاصهٔ نتایج') && reportText.includes('واکنش‌های تکیه‌گاهی') && reportText.includes('نیروهای انتهایی اعضا'));
+const reportEnhancementCheck = await page.evaluate(() => {
+  const formula = document.querySelector('.sheet-formula');
+  const formulaStyle = formula ? getComputedStyle(formula) : null;
+  const date = document.querySelector('.sheet-date');
+  const dateValue = date?.getAttribute('datetime') ?? '';
+  const today = new Date();
+  const parsedDate = dateValue ? new Date(dateValue) : null;
+  return {
+    inputs: (document.querySelector('.report-sheet')?.textContent ?? '').includes('داده‌های ورودی'),
+    caption: (document.querySelector('.report-sheet')?.textContent ?? '').includes('بزرگ‌نمایی شکل تغییریافته'),
+    reportGridLines: document.querySelectorAll('.sheet-figure .grid-minor, .sheet-figure .grid-major, .sheet-figure .grid-axis').length,
+    canvasGridLines: document.querySelectorAll('.app-shell .stage-svg .grid-minor, .app-shell .stage-svg .grid-major, .app-shell .stage-svg .grid-axis').length,
+    formulaLtr: formulaStyle?.direction === 'ltr' && formulaStyle.whiteSpace === 'nowrap',
+    dateIsToday: parsedDate !== null && parsedDate.toDateString() === today.toDateString(),
+  };
+});
+check(
+  'report has input data, figure caption, no grid, LTR formula and current date',
+  reportEnhancementCheck.inputs &&
+    reportEnhancementCheck.caption &&
+    reportEnhancementCheck.reportGridLines === 0 &&
+    reportEnhancementCheck.canvasGridLines > 0 &&
+    reportEnhancementCheck.formulaLtr &&
+    reportEnhancementCheck.dateIsToday,
+  JSON.stringify(reportEnhancementCheck),
+);
 check('report tables show no scientific noise', !reportText.includes('×۱۰'), reportText.slice(0, 200));
 const reportCheck = await page.evaluate(() => {
   const cells = [...document.querySelectorAll('.sheet-table th, .sheet-table td')];

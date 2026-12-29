@@ -1,0 +1,77 @@
+{
+  "pynite_version": "3.4.0",
+  "units": {
+    "force": "kN",
+    "length": "m"
+  },
+  "rows": [
+    {
+      "quantity": "Rx1 [kN]",
+      "framegenius": 1.6413974950560046,
+      "pynite": 1.6413974950560843,
+      "diff_fg_minus_pynite": -7.971401316808624e-14
+    },
+    {
+      "quantity": "Ry1 [kN]",
+      "framegenius": 52.021276595744666,
+      "pynite": 52.0212765957447,
+      "diff_fg_minus_pynite": -3.552713678800501e-14
+    },
+    {
+      "quantity": "M1 [kN·m]",
+      "framegenius": 14.231265515645433,
+      "pynite": 14.231265515645251,
+      "diff_fg_minus_pynite": 1.8118839761882555e-13
+    },
+    {
+      "quantity": "Rx4 [kN]",
+      "framegenius": -31.64139749505605,
+      "pynite": -31.641397495055983,
+      "diff_fg_minus_pynite": -6.750155989720952e-14
+    },
+    {
+      "quantity": "Ry4 [kN]",
+      "framegenius": 67.97872340425532,
+      "pynite": 67.97872340425529,
+      "diff_fg_minus_pynite": 2.842170943040401e-14
+    },
+    {
+      "quantity": "M4 [kN·m]",
+      "framegenius": 57.89639405882275,
+      "pynite": 57.89639405882259,
+      "diff_fg_minus_pynite": 1.6342482922482304e-13
+    },
+    {
+      "quantity": "δmax [mm]",
+      "framegenius": 1.3943325746724933,
+      "pynite": 1.3943325746744448,
+      "diff_fg_minus_pynite": -1.9515500326861e-12
+    },
+    {
+      "quantity": "Mspan |M| [kN·m]",
+      "framegenius": 46.8584749704048,
+      "pynite": 46.8584749704048,
+      "diff_fg_minus_pynite": 0.0
+    },
+    {
+      "quantity": "Mspan raw sign [kN·m]",
+      "framegenius": 46.8584749704048,
+      "pynite": -46.8584749704048,
+      "diff_fg_minus_pynite": 93.7169499408096
+    },
+    {
+      "quantity": "x(Mspan) [m]",
+      "framegenius": 2.6010638297872335,
+      "pynite": 2.601063842463314,
+      "diff_fg_minus_pynite": -1.2676080629603348e-08
+    }
+  ],
+  "raw_signed_mspan": {
+    "framegenius": 46.8584749704048,
+    "pynite": -46.8584749704048
+  },
+  "delta_location": {
+    "framegenius_x": 2.7290327267567682,
+    "pynite_x": 2.7290288182369657
+  }
+}

@@ -2,6 +2,8 @@
 
 هر دو حل‌کنندهٔ پایتون (`src/framegenius`) و TypeScript (`web/src/solver`) با **یک مجموعهٔ مشترک از ۱۵ مسئلهٔ بنچمارک** در پوشهٔ [`benchmarks/`](../benchmarks) آزمایش می‌شوند. مقادیر مورد انتظار از حل تحلیلی مستقل به‌دست آمده‌اند (نه از خروجی خود برنامه) و هر دو پیاده‌سازی باید آن‌ها را در محدودهٔ تلورانس مشخص‌شده بازتولید کنند.
 
+راستی‌آزمایی مستقل قاب پرتال با PyNiteFEA 3.4.0، اسکریپت اجرا و جدول مقایسه در [`verification/README.md`](verification/README.md) آمده است.
+
 ## روش مرجع هر مسئله
 
 | # | مسئله | مرجع مستقل | مقادیر کلیدی مورد انتظار | تلورانس |
@@ -91,7 +93,7 @@
 | کارایی قاب ۹۰ و ۱۸۰ عضوی با ۳ حالت و ۵ ترکیب | `tests/test_performance.py` | `src/solver/performance.test.ts` |
 | عملیات مدل (بارها، حالت‌ها، ترکیب‌ها، پیش‌تنظیم‌ها، تکرار، پاک‌سازی JSON) | — | `src/model/modelUtils.test.ts` |
 | هم‌خوانی مثال‌های TS با فایل‌های JSON | — | `web/src/model/examples.test.ts` |
-| آزمون تعاملی مرورگر (۱۰۲ بررسی: مثال‌ها، ترسیم، بارها، خروجی‌ها، گزارش، موبایل، لمس/زوم، مدل بزرگ) | — | `web/scripts/smoke.mjs` |
+| آزمون تعاملی مرورگر (۱۷۷ بررسی: مثال‌ها، ترسیم، بارها، خروجی‌ها، گزارش، موبایل، لمس/زوم، مدل بزرگ) | — | `web/scripts/smoke.mjs` |
 
 ## کارایی
 
@@ -149,17 +151,17 @@
 ```bash
 # پایتون
 pip install -e ".[dev]"
-python -m pytest -q      # ۱۶۳ تست
+python -m pytest -q      # ۱۶۲ passed + ۱ skipped
 python -m mypy           # بدون خطا
 
 # وب
 cd web
 npm ci
 npm run typecheck
-npm test                 # ۱۰۹ تست vitest
+npm test                 # ۱۲۰ تست vitest
 npm run build
 
 # آزمون تعاملی مرورگر (نیازمند Chrome و سرور preview)
 npm run preview
-node scripts/smoke.mjs   # ۱۰۲ بررسی
+node scripts/smoke.mjs   # ۱۷۷ بررسی
 ```

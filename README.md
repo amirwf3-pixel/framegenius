@@ -57,6 +57,31 @@ FrameGenius برای تحلیل خطی–الاستیک سازه‌های دوب
 
 تعادل کلی (ΣF = 0، ΣM = 0) در هر تحلیل، هر حالت و هر ترکیب به‌صورت عددی کنترل و در رابط وب نمایش داده می‌شود.
 
+### راستی‌آزمایی مستقل با PyNiteFEA 3.4.0
+
+اسکریپت [`docs/verification/pynite_portal.py`](docs/verification/pynite_portal.py) همان قاب نمونه را با PyNiteFEA 3.4.0 مستقل حل می‌کند. مدل شامل `H=4 m`، `L=6 m`، پایه‌های گیردار، `w=20 kN/m`، `P=30 kN`، مقطع `300×600 mm` (`A=0.18 m²`، `I=0.0054 m⁴`) و `E=25.742960… GPa` است. تحلیل خطی تیر اویلر–برنولی بدون تغییرشکل برشی است و PyNite وابستگی اصلی برنامه نیست.
+
+| کمیت | FrameGenius | PyNite | اختلاف (FG−PyNite) |
+|---|---:|---:|---:|
+| Rx1 [kN] | 1.641397 | 1.641397 | -7.97e-14 |
+| Ry1 [kN] | 52.021277 | 52.021277 | -3.55e-14 |
+| M1 [kN·m] | 14.231266 | 14.231266 | +1.81e-13 |
+| Rx4 [kN] | -31.641397 | -31.641397 | -6.75e-14 |
+| Ry4 [kN] | 67.978723 | 67.978723 | +2.84e-14 |
+| M4 [kN·m] | 57.896394 | 57.896394 | +1.63e-13 |
+| δmax [mm] | 1.394333 | 1.394333 | -1.95e-12 |
+| Mspan \|M\| [kN·m] | 46.858475 | 46.858475 | 0 |
+| Mspan raw sign [kN·m] | +46.858475 | -46.858475 | +93.716950 |
+| x(Mspan) [m] | 2.601064 | 2.601064 | -1.27e-08 |
+
+این مقادیر با مرجع‌های گرد‌شدهٔ `Rx1=1.64`، `Ry1=52.02`، `M1=14.23`، `Rx4=-31.64`، `Ry4=67.98`، `M4=57.90`، `δmax=1.39 mm` و `Mspan=46.86 kN·m` در `x=2.601 m` سازگارند. علامت خام `Mspan` در PyNite برای این جهت عضو برعکس قرارداد FrameGenius است (`−46.858474970` در برابر `+46.858474970 kN·m`)؛ قدر مطلق هر دو برابر است و اختلاف علامت خام (`+93.716949941 kN·m`) نیز در جدول و [گزارش راستی‌آزمایی](docs/verification/README.md) ثبت شده است.
+
+```bash
+python -m venv /tmp/framegenius-pynite
+/tmp/framegenius-pynite/bin/python -m pip install -r docs/verification/requirements.txt
+PYTHONPATH=src /tmp/framegenius-pynite/bin/python docs/verification/pynite_portal.py
+```
+
 ## تصاویر
 
 ![خرپای وارن با نمودار نیروی محوری](docs/screenshots/truss.png)
@@ -64,6 +89,14 @@ FrameGenius برای تحلیل خطی–الاستیک سازه‌های دوب
 ![مسیر محاسبه با ماتریس‌ها و مراحل شماره‌دار](docs/screenshots/trace.png)
 
 ![گزارش قابل چاپ](docs/screenshots/report.png)
+
+[گزارش PDF واقعی قاب پرتال (سه صفحهٔ A4)](docs/reports/portal-frame-report.pdf)
+
+![قرارداد علامت و فرمول `dM/dx = V` در گزارش](docs/screenshots/formulas.png)
+
+![جدول درجات آزادی](docs/screenshots/free-dof-table.png)
+
+![نمای موبایل ۳۹۰ پیکسلی](docs/screenshots/mobile.png)
 
 ![نمای موبایل خرپا](docs/screenshots/mobile-truss.png)
 
@@ -75,11 +108,11 @@ FrameGenius برای تحلیل خطی–الاستیک سازه‌های دوب
 cd web
 npm install
 npm run dev        # http://127.0.0.1:5175
-npm test           # ۱۱۸ تست vitest
+npm test           # ۱۲۰ تست vitest
 npm run typecheck
 npm run build      # خروجی استاتیک در web/dist
 npm run preview    # http://127.0.0.1:4175
-node scripts/smoke.mjs   # ۱۷۶ بررسی تعاملی مرورگر
+node scripts/smoke.mjs   # ۱۷۷ بررسی تعاملی مرورگر
 ```
 
 ### هستهٔ پایتون (Python 3.10+، بدون وابستگی اجرایی)
@@ -97,7 +130,7 @@ framegenius dxf examples/frame-combinations.json --source 1.2D+1.0L+1.6W --diagr
 framegenius dxf examples/frame-combinations.json --envelope --out out/envelope.dxf
 framegenius trace examples/portal-frame.json --source D
 
-python -m pytest -o addopts="" -q   # ۱۶۳ تست
+python -m pytest -o addopts="" -q   # ۱۶۲ passed + ۱ skipped
 python -m mypy                      # ۱۲ فایل
 ```
 
@@ -144,14 +177,14 @@ print(trace.ndof, trace.equilibrium.ok)
 ```text
 framegenius/
 ├── src/framegenius/        هستهٔ پایتون: مدل، عنصر، حل‌کننده، I/O، گزارش، خروجی‌ها، CLI
-├── tests/                  ۱۶۳ تست pytest + mypy سخت‌گیرانه
+├── tests/                  ۱۶۲ passed + ۱ skipped pytest + mypy سخت‌گیرانه
 ├── examples/               ۱۱ مدل JSON نمونه
 ├── benchmarks/             ۱۵ فایل بنچمارک مشترک (مدل + انتظار)
 ├── web/
 │   ├── src/solver/         حل‌کنندهٔ TypeScript هم‌ارز (سختی مستقیم، بارها، حالت‌ها، پوش، مسیر محاسبه، CSV/DXF)
 │   ├── src/model/          مثال‌ها و عملیات مدل (بارها، حالت‌ها، ترکیب‌ها، پیش‌تنظیم‌ها، پاک‌سازی JSON)
 │   ├── src/ui/             بوم SVG، بازرس مدل، پنل بارها، پنل نتایج، مسیر محاسبه، گزارش، میان‌برها
-│   ├── src/solver/*.test.ts  ۱۱۸ تست vitest
+│   ├── src/solver/*.test.ts  ۱۲۰ تست vitest
 │   └── scripts/            اسکرین‌شات و آزمون تعاملی مرورگر (playwright-core)
 ├── docs/                   اعتبارسنجی، ورودی‌ها و محدوده‌ها، اسکرین‌شات‌ها
 └── .github/workflows/      CI (پایتون + وب) و استقرار Pages

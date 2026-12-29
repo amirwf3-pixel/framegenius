@@ -17,7 +17,7 @@ import { CanvasView, type DiagramState, type Tool, type ViewSource } from './ui/
 import { Inspector } from './ui/Inspector';
 import { LoadsPanel } from './ui/LoadsPanel';
 import { ResultsPanel } from './ui/ResultsPanel';
-import { ReportModal } from './ui/ReportModal';
+import { ReportModal, type ReportFigureMeta } from './ui/ReportModal';
 import { ShortcutsModal } from './ui/ShortcutsModal';
 import {
   IconAlert,
@@ -93,6 +93,7 @@ export default function App() {
   const [reportOpen, setReportOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [svgMarkup, setSvgMarkup] = useState<string | null>(null);
+  const [reportFigureMeta, setReportFigureMeta] = useState<ReportFigureMeta | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -395,6 +396,22 @@ export default function App() {
 
   const openReport = () => {
     const svg = svgRef.current;
+    const deformed = svg?.dataset.deformed === 'true';
+    const chartTypes: string[] = [];
+    if (diagram.moment) chartTypes.push('لنگر خمشی (M)');
+    if (diagram.shear) chartTypes.push('برش (V)');
+    if (diagram.axial) chartTypes.push('نیروی محوری (N)');
+    if (deformed) chartTypes.push('شکل تغییر یافته (خط‌چین)');
+    if (diagram.loads) chartTypes.push('بارها');
+    const scaleValue = svg?.dataset.deformScale;
+    const deformationScale = scaleValue !== undefined && Number.isFinite(Number(scaleValue)) ? Number(scaleValue) : null;
+    setReportFigureMeta({
+      chartType: chartTypes.length > 0 ? chartTypes.join(' + ') : 'هندسهٔ مدل',
+      unit: 'نیرو kN · طول m · لنگر kN·m · جابه‌جایی mm',
+      loadCase: isEnvelope ? 'پوش (max/min)' : (activeResult?.loadCase ?? effectiveViewSource),
+      deformed,
+      deformationScale: deformed ? deformationScale : null,
+    });
     if (!svg) {
       setSvgMarkup(null);
       setReportOpen(true);
@@ -404,6 +421,7 @@ export default function App() {
     clone.classList.remove('stage-svg');
     clone.classList.add('report-figure');
     clone.querySelectorAll('.member-hover-line, .hover-point, .draft-line, .draft-end').forEach((node) => node.remove());
+    clone.querySelectorAll('.grid-minor, .grid-major, .grid-axis').forEach((node) => node.remove());
     const content = svg.querySelector('.fit-content');
     if (content) {
       const box = (content as SVGGElement).getBBox();
@@ -784,6 +802,7 @@ export default function App() {
           viewSource={effectiveViewSource}
           error={error}
           svgMarkup={svgMarkup}
+          figureMeta={reportFigureMeta}
           onClose={() => setReportOpen(false)}
         />
       ) : null}
